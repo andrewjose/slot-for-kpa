@@ -44,6 +44,11 @@ Turn on **Sync Settings > Answer Debug Requests** (below Only While Charging; of
 
 The handheld answers while slot. is open on the shelf, and the answer goes to your own server, in `slot-saves/_logs/<device>/`. Passwords and server names are masked; **names of games and files are not**. The save server on the PC must be the new one. More: [debug-log.md](debug-log.md).
 
+## Sync Now, cancelled requests (3.3.0-test24)
+- The **Check Now** row is now called **SYNC NOW** and does what it did: it runs even on mobile data or off the charger. **MENU > Sync Now** also checks games, but keeps to Wi-Fi Only, Only While Charging and Pause ([cloud-saves.md](cloud-saves.md), section 14).
+- With nothing waiting, the page says **ROM Sync is paused**, **Waiting for Wi-Fi** or **Waiting for the charger** instead of "Everything is up to date" (the last two once it has not checked for ten minutes).
+- If your PC asked for a game and you **Cancel** it on the handheld, the PC now sees it as failed, "cancelled on the device", not as waiting.
+
 ## What it never does
 - It never deletes anything on the PC. The PC copy is the master.
 - Removing a game on a handheld does not remove it anywhere else, and sync will not download it again (you can still ask for it by name, or press Forget).
@@ -87,6 +92,9 @@ The handheld answers while slot. is open on the shelf, and the answer goes to yo
 - **Delete on the device (3.3.0)**: a local delete only. It writes the same tombstone as a removal by hand, *before* the first file goes, so an interrupted delete cannot end with the game being fetched again. "Your server keeps its copy" is said only after a fresh or stored listing was compared by content hash; the sync index alone is no proof, because the PC may have removed the file since. A game is a set of files (sheet, tracks, discs), so the set is worked out again right before deleting and the delete stops if anything changed.
 - **Compact Server Library (3.3.0)**: a second view tree for panels narrower than 1.1 times their height. The menu rows call the same functions as the large screen's buttons, so planning, confirmations and the mobile-data question are unchanged.
 - **Debug report (3.3.0)**: the request queue above, with `op: "report"`. The device answers by uploading files with fixed names; `status.json` goes last and carries the request's id, which is how the PC knows the answer is complete (a commit marker). It is opt-in per device and masked again at upload.
+
+- **Ending a request (test24)**: a PC request is a job made of queue items, and its state was derived from them. Cancel *removed* the items, so nothing was left to derive from and the job stayed "queued". The handheld now counts cancellations per request (as a tombstone would), and a request that should have items but has none is closed as failed. A file already queued or done for someone else no longer counts towards a new request, which would otherwise wait for it for ever.
+- **Backing off (test24)**: the transfer service repeated a queue run at once while something looked runnable. If a run changes nothing, it now sleeps 1 s first: the difference between a retry loop and a spin loop.
 
 ## Why these choices (trade-offs)
 - *Create-only PUT, no MOVE/DELETE:* it makes the server safe by construction and removes the need for version history of ROMs, at the cost of "edit a ROM on the PC" being a replace on the PC side (devices then see an update).
@@ -217,3 +225,15 @@ Commands `list`, `status`, `get`, `missing`, `sync`, `request`, `requests`, `ign
   - `save_server.py` `sweep_temps`: at start, `.upload-<16 hex>` regular files older than a day under the data root and the ROM root.
 
 - **Saves never sync as ROMs (test5 round 3).** Since the 3.3.0 review `DEVICE_DEFAULTS` also lists other emulators' saves, cards, states, cheats and patches; `RomReviewFixTest` checks that no ROM extension of any shelf matches. Pictures (`.png`, also `.p8.png` carts) still sync. The device's default ignore rules now cover every save type the save sync knows (`srm rtc nv mcr flash ngf`), slot.'s own copies of saves (`.kept-*`, since 3.3.0 also `.folder-*`, `.before-transfer-*`, `.slot-*`, `.sync-conflict*`, `_replaced/`, `_backups/`, `_versions/`) and the nightly snapshot skips the ROM library. Before this, a Neo Geo `.mcr` memory card beside the ROMs could be pushed as a ROM and an old copy later put over a newer save. A device `!` rule can still bring a file back.
+
+## D12. 3.3.0-test24: Sync Now wording, request endings, run pause
+
+Not tried on a device.
+
+- **Wording.** `CHECK NOW` / `CHECKING...` are `SYNC NOW` / `SYNCING...` (`RomPages.kt`), with the matching status and notice texts ("Last sync", "Not synced yet"). The row still calls `manualPass()` with `manual = true`, so `RomWaitPolicy` skips Wi-Fi Only and Only While Charging for that run; Pause still holds. The row is inert while a MENU Sync Now runs (`SyncNowUi.running`).
+- **Status line.** `RomNow.line(.., wait, checkedRecently)`; with an empty queue, in order: `ROM Sync is paused` (user pause), `Waiting for Wi-Fi` / `Waiting for the charger` (only when the last fresh list is older than `RECENT_MS`, 10 min), then the earlier cases.
+- **Cancelled requests.** `RomReqEntry.cancelled` (key `cancelled` in `requests.json`, absent = 0). `RomRuntime.cancelItem` / `cancelAll` add to it (`RomRequestTracker.cancelled`); `RomQueue.clearUnfinished` now returns the removed items. `onQueue`: `cancelled > 0` and no open item ends FAILED `<label>: cancelled on the device`, plus `, N of M files done` when some finished.
+- **Orphans.** `RomRequestProcessor.closeGone`, at the end of `refresh()`: a request that was queued or running **before** this refresh, expects files, is not waiting for Do It and has no item in the queue (`RomRequestHost.queueItems()`) ends FAILED `<label>: its transfers are no longer queued on this device`. It runs only when the request file could be read. The finished entry then leaves the server file through the usual conditional PUT. No server change.
+- **Already queued files.** `RomQueue.addFor`: an open item with no request id takes this request's id; an item counts only when it carries it.
+- **Run pause.** `RomRunPause.mark` = (id, state, offset) of every item. In `RomTransferService`, after an IDLE run with something runnable, an unchanged mark sleeps `IDLE_MS = 1 000` before the next run. The job's fallback runner does not loop and is unchanged.
+- **Tests:** `RomRequestsTest`, `RomRunPauseTest`, `RomNowTest`, `RomSyncPagesTest`, `RomSyncPlanTest`. The `RomDavTest` case the spec named for the server file was not added.
