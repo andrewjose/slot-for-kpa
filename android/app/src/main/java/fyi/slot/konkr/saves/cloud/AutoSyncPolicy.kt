@@ -53,20 +53,26 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
     private var libraryAsked = 0
     private var libraryHanded = 0
     private var libraryDone = 0
+    private var libraryFirstMs: Long? = null // the first change that no run handed out since covers
 
     /** [hasNetwork]: [Reach.hasNetwork]. With none there is no run and no timer. */
     @Synchronized
     fun on(t: Trigger, playing: Boolean, hasNetwork: Boolean): Next {
         if (t == Trigger.START || t == Trigger.RESUME) front = true
-        if (t == Trigger.LIBRARY_CHANGED) libraryAsked++
+        if (t == Trigger.LIBRARY_CHANGED) {
+            libraryAsked++
+            if (libraryFirstMs == null) libraryFirstMs = clock()
+        }
         if (t == Trigger.NETWORK) failures = 0
         if (playing) {
             if (t != Trigger.GAME_ENDED) deferred = true
             return Next.None
         }
         if (!hasNetwork) return Next.None
+        if (t == Trigger.LIBRARY_CHANGED) return settleLibrary()
         val due = when (t) {
-            Trigger.START, Trigger.NETWORK, Trigger.LIBRARY_CHANGED -> true
+            Trigger.START, Trigger.NETWORK -> true
+            Trigger.LIBRARY_CHANGED -> false // above
             Trigger.GAME_ENDED -> deferred
             // failures: going to the back dropped the retry timer.
             Trigger.RESUME -> deferred || pushOwed || failures > 0 || libraryOwed() || olderThan(lastGoodMs, RESUME_GAP_MS)
@@ -125,10 +131,23 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
         waiting = false
     }
 
+    /**
+     * Several changes in a row (ROMs deleted one by one, a scan) are one run: it starts [LIBRARY_SETTLE_MS] after the
+     * last of them, and [LIBRARY_MAX_MS] after the first at the latest. In the background the change stays owed and
+     * [Trigger.RESUME] runs it.
+     */
+    private fun settleLibrary(): Next {
+        if (!front) return Next.None
+        val age = clock() - (libraryFirstMs ?: clock())
+        if (age < 0 || age >= LIBRARY_MAX_MS) return now()
+        return retry(minOf(LIBRARY_SETTLE_MS, LIBRARY_MAX_MS - age))
+    }
+
     private fun now(): Next {
         deferred = false
         waiting = false
         pushLate = false
+        libraryFirstMs = null
         // No full run yet means the first good run of the process is still to come.
         val full = lastFullMs == null || libraryOwed() || olderThan(lastFullMs, FULL_AGE_MS)
         if (full) libraryHanded = libraryAsked
@@ -160,6 +179,8 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
         const val RESUME_GAP_MS: Long = 30_000L
         const val FULL_AGE_MS: Long = 6L * 60 * 60 * 1000
         const val BUSY_MS: Long = 5_000L
+        const val LIBRARY_SETTLE_MS: Long = 5_000L
+        const val LIBRARY_MAX_MS: Long = 20_000L
         private val BACKOFF_MS = longArrayOf(5_000, 15_000, 30_000, 60_000, 120_000, 300_000)
     }
 }

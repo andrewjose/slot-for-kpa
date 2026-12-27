@@ -71,8 +71,17 @@ class RealServerTest {
         throw AssertionError("the save server did not start")
     }
 
+    /** The real client, and what was asked of it. */
+    private class Counting(private val inner: WebDavApi, val asked: MutableList<String>) : WebDavApi by inner {
+        override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = Counting(inner.withTimeouts(timeouts), asked)
+        override fun propfind(path: String, depth: Int) = inner.propfind(path, depth).also { asked.add("LIST $path") }
+        override fun stat(path: String) = inner.stat(path).also { asked.add("STAT $path") }
+        override fun head(path: String) = inner.head(path).also { asked.add("HEAD $path") }
+        override fun get(path: String, maxBytes: Int) = inner.get(path, maxBytes).also { asked.add("GET $path") }
+    }
+
     private inner class Device(url: String, private val name: String, game: LibraryGame) {
-        private val dav = WebDavClient(url, "test", "secret")
+        val dav = Counting(WebDavClient(url, "test", "secret"), ArrayList())
         val folder = MemorySaveStore(System.currentTimeMillis())
         private val locator = FakeLocator().apply {
             map[game.uri] = SaveLocation(folder, game.core, tmp.newFolder(), SaveLocationKind.FOLDER)
@@ -105,6 +114,27 @@ class RealServerTest {
         }
 
         fun syncStates(): StateReport = states.syncChanged(library, emptySet())
+        fun fullStates(vararg games: LibraryGame): StateReport = states.syncAll(LibraryIndex(games.toList()), automatic = true)
+    }
+
+    @Test fun aFullRunWithNothingToDoOnlyListsTheFolder() {
+        val root = tmp.newFolder("server")
+        val url = serve(root)
+        val games = (1..6).map { testGame("Game $it (é).gba", "mGBA") }
+        val a = Device(url, "Device A", games[0])
+        for (g in games.take(3)) {
+            a.local.saves["${g.core}/${g.saveStem}"] = "SAVE".toByteArray()
+            assertEquals(emptyList<String>(), a.eject(g, "STATE ${g.saveStem}").errors)
+        }
+        fun disk() = root.walk().filter { it.isFile && "_states" in it.path }.associate { it.relativeTo(root).path to it.readBytes().toList() }
+        val before = disk()
+        a.fullStates(*games.toTypedArray()) // reads the three sidecars
+        a.dav.asked.clear()
+        val r = a.fullStates(*games.toTypedArray())
+        assertEquals(emptyList<String>(), r.errors)
+        assertEquals(3, r.recorded.size)
+        assertEquals(listOf("LIST ${StateLayout.coreDir("mGBA")}"), a.dav.asked)
+        assertEquals(before, disk())
     }
 
     @Test fun savesAndStatesGoUpAndComeDownThroughTheRealServer() {

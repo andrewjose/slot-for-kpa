@@ -33,6 +33,8 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
     var failMetaPut = false
     /** Called at the start of every PUT (a test makes another device write first). */
     var beforePut: ((String) -> Unit)? = null
+    /** Called after a folder was listed: what happens on the server while a run works with that listing. */
+    var afterList: (() -> Unit)? = null
     val timeouts = ArrayList<DavTimeouts>()
     /** What the server really stores for a PUT (a broken server): identity by default. */
     var mangle: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
@@ -59,6 +61,7 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
         if (p !in dirs) return DavFailure.NotFound(p)
         val out = arrayListOf(DavEntry(p, true, -1, null, 0))
         for ((f, n) in files) if (f.substringBeforeLast('/') == p) out.add(DavEntry(f, false, n.bytes.size.toLong(), n.etag, n.mtime))
+        afterList?.invoke()
         return DavOk(out)
     }
 

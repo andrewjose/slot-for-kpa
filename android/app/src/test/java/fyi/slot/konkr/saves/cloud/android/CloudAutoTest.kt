@@ -236,7 +236,17 @@ class CloudAutoTest {
         pass(31_000); auto.onForeground()
         env.runs[0].first()
         auto.onLibraryReady(changed = true)
-        assertEquals(2, env.runs.size)
+        pass(4_999); assertEquals(1, env.runs.size)
+        pass(1); assertEquals(2, env.runs.size)
+    }
+
+    @Test fun gamesDeletedOneByOneAreOneRun() {
+        auto.onForeground(); env.finish(Result.OK)
+        repeat(3) { auto.onLibraryReady(changed = true); pass(1_000) }
+        assertEquals(0, env.runs.size)
+        pass(4_000); assertEquals(1, env.runs.size)
+        assertTrue(env.finish(Result.OK)) // a full one
+        pass(60_000); assertEquals(0, env.runs.size)
     }
 
     @Test fun aFailureIsRetriedAndTheIconKnowsIt() {
