@@ -256,8 +256,8 @@ impl Engine {
         };
         if library.confirm {
             match code {
-                100 => { self.save_library_drafts(); self.leave_cart_library(ShelfOverlay::Menu { row: 1 }); }
-                97 => self.leave_cart_library(ShelfOverlay::Menu { row: 1 }),
+                100 => { self.save_library_drafts(); self.leave_cart_library(ShelfOverlay::Menu { row: 2 }); }
+                97 => self.leave_cart_library(ShelfOverlay::Menu { row: 2 }),
                 108 => self.leave_cart_library(ShelfOverlay::None),
                 96 => library.confirm = false,
                 _ => {}
@@ -321,7 +321,7 @@ impl Engine {
                 return;
             }
             97 | 108 if !library.drafts.is_empty() => library.confirm = true,
-            97 => self.leave_cart_library(ShelfOverlay::Menu { row: 1 }),
+            97 => self.leave_cart_library(ShelfOverlay::Menu { row: 2 }),
             108 => self.leave_cart_library(ShelfOverlay::None),
             _ => {}
         }

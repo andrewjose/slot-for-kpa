@@ -1174,7 +1174,10 @@ class ServerLibraryActivity : Activity() {
                 }
                 val items = ServerLibraryModel.queueItems(actions, idx) { device.targetFor(it) ?: "" }.filter { it.target.isNotEmpty() }
                 val queue = RomRuntime.queue(applicationContext)
-                for (item in items) queue.add(item)
+                for (item in items) {
+                    queue.add(item)
+                    RomRuntime.own.add(item.op, item.path)
+                }
                 // the person chose to fetch these; a pass lists a game again when its download did not work
                 val updated = actions.filter { it.op == RomOp.UPDATE }.mapTo(HashSet()) { romKey(it.path) }
                 if (updated.isNotEmpty()) {
@@ -1195,7 +1198,7 @@ class ServerLibraryActivity : Activity() {
                     }
                 }
                 if (items.isEmpty()) { toast(RomUiText.nothingToTransfer()); return@execute }
-                RomTransferService.start(applicationContext, true)
+                RomTransferService.start(applicationContext)
                 toast(RomUiText.filesQueued(items.size))
                 ui.post {
                     if (alive()) {

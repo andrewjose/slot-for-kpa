@@ -32,6 +32,7 @@ class CloudStatesRunTest {
         var skewMs: Long? = 0L
         var enabled = true
         var now = 50_000L
+        var lateNanos = 0L
 
         /** Jobs for the game loader, and those asked for while a launch waits. */
         var jobs = 0
@@ -54,7 +55,7 @@ class CloudStatesRunTest {
             index = StateIndex(File(home, "index.tsv"), "acct")
             states = CloudStates(
                 dav, index, local, io, File(home, "work"), { name }, "v", isPlaying = { playing }, enabled = { enabled }, clock = { now },
-                clockSkewMs = { skewMs }, manualLocal = if (withManual) manual else null, saveHold = { hold() },
+                nanoClock = { System.nanoTime() + lateNanos }, clockSkewMs = { skewMs }, manualLocal = if (withManual) manual else null, saveHold = { hold() },
             )
         }
 
@@ -206,6 +207,214 @@ class CloudStatesRunTest {
         assertEquals(StateLaunch.UpToDate(), a.check(g))
         assertTrue(dav.requests.isEmpty())
         assertFalse(a.index.isUnsent(core, "Zelda")) // off: no mark
+    }
+
+    // -- the listing answers for games with nothing to do -------------------------------------------
+
+    private val listing = listOf("PROPFIND $dir")
+    private fun bothHave(dav: StateFakeDav, a: Device, b: Device, vararg games: LibraryGame) {
+        for (g in games) {
+            a.eject(g, "T0-${g.saveStem}")
+            b.local.saves["$core/${g.saveStem}"] = "SAVE".toByteArray()
+        }
+        assertEquals(games.size, b.full(*games).pulled.size)
+        assertTrue(dav.requests.none { it.startsWith("DELETE") || it.startsWith("MOVE") })
+    }
+
+    @Test fun aFullRunOverGamesWithoutACloudStateOnlyLists() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A")
+        a.eject(game("Zelda"), "T0") // the folder is there
+        val games = (1..40).map { game("G$it") }.toTypedArray()
+        for (g in games.take(20)) a.write(g, "S-${g.saveStem}") // of an unknown save: never sent
+        dav.requests.clear()
+        val r = a.full(*games)
+        assertEquals(listing, dav.requests)
+        assertEquals(AutoSyncPolicy.Result.OK, r.result())
+        assertEquals(20, r.skipped.size)
+    }
+
+    @Test fun aFullRunOverGamesThatAreTheSameOnBothSidesOnlyLists() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        val games = arrayOf(game("One"), game("Two"), game("Three"))
+        bothHave(dav, a, b, *games)
+        b.restart() // what was read is kept in the index
+        dav.requests.clear()
+        assertEquals(3, b.full(*games).recorded.size)
+        assertEquals(listing, dav.requests)
+        // The uploader reads each sidecar once.
+        dav.requests.clear()
+        a.full(*games)
+        assertEquals(3, dav.requests.count { it.startsWith("GET") })
+        dav.requests.clear()
+        a.full(*games)
+        assertEquals(listing, dav.requests)
+        // One state is for another save: left alone, on the listing's word too.
+        a.now += 1_000
+        a.write(games[0], "T2", save = "OTHER")
+        a.states.noteEject(games[0], true)
+        a.states.pushAfterExit(games[0], true)
+        b.full(*games)
+        dav.requests.clear()
+        val r = b.full(*games)
+        assertEquals(listing, dav.requests)
+        assertEquals(listOf("One: the cloud state goes with another save"), r.skipped)
+        assertEquals("T0-One", String(b.local.states["$core/One"]!!))
+    }
+
+    @Test fun aChangedSidecarIsReadOnce() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val b = Device(dav, "B")
+        bothHave(dav, Device(dav, "A"), b, g)
+        dav.seed("$dir/Zelda.state.auto.meta", dav.files["$dir/Zelda.state.auto.meta"]!!.bytes) // the same words, a new ETag
+        dav.requests.clear()
+        b.full(g)
+        assertEquals(listOf("GET $dir/Zelda.state.auto.meta"), dav.requests.filter { it.startsWith("GET") })
+        dav.requests.clear()
+        b.full(g)
+        assertEquals(listing, dav.requests)
+    }
+
+    @Test fun whatIsSentTakenOrAskedIsLookedAtAgainFirst() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        bothHave(dav, a, b, g)
+        a.full(g)
+        val stat = "STAT $dir/Zelda.state.auto"
+        fun ownEject(d: Device, state: String) {
+            d.now += 1_000
+            d.write(g, state)
+            d.states.noteEject(g, true)
+            dav.requests.clear()
+        }
+        ownEject(a, "T1") // PUSH
+        assertEquals(1, a.full(g).pushed.size)
+        assertTrue("${dav.requests}", dav.requests.indexOf(stat) in 0 until dav.requests.indexOfFirst { it.startsWith("COPY") })
+        b.full(g) // PULL: its sidecar is read now
+        assertEquals("T1", String(b.local.states["$core/Zelda"]!!))
+        assertTrue(dav.requests.lastIndexOf(stat) < dav.requests.indexOf("GET $dir/Zelda.state.auto"))
+        ownEject(b, "TB")
+        b.full(g)
+        ownEject(a, "TA") // ASK, also when its sidecar is known
+        repeat(2) {
+            dav.requests.clear()
+            a.full(g)
+            assertTrue("${dav.requests}", stat in dav.requests)
+            assertEquals(1, a.states.questions().size)
+        }
+        assertTrue(dav.requests.none { it.startsWith("PUT") || it.startsWith("COPY") })
+    }
+
+    @Test fun aKnownStateThatIsTakenIsStillLookedAtAgain() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(g, "T0")
+        b.local.saves["$core/Zelda"] = "OTHER".toByteArray()
+        b.full(g) // not for this device: its sidecar is kept
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        dav.requests.clear()
+        assertEquals(1, b.full(g).pulled.size)
+        assertEquals("STAT $dir/Zelda.state.auto", dav.requests[1])
+    }
+
+    @Test fun aListingOlderThanAMinuteIsNotUsed() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val b = Device(dav, "B")
+        bothHave(dav, Device(dav, "A"), b, g)
+        for ((seconds, stats) in listOf(59L to 0, 61L to 1)) {
+            dav.requests.clear()
+            dav.afterList = { b.lateNanos += seconds * 1_000_000_000L }
+            b.full(g)
+            assertEquals(stats, dav.requests.count { it == "STAT $dir/Zelda.state.auto" })
+        }
+    }
+
+    @Test fun aStateThatAppearsAfterTheListingIsNotOverwritten() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(game("Other"), "x")
+        b.write(g, "TB")
+        b.states.noteEject(g, true)
+        dav.requests.clear()
+        dav.afterList = { dav.afterList = null; a.eject(g, "TA") }
+        val r = b.full(g)
+        assertTrue(r.pushed.isEmpty())
+        val puts = dav.requests.filter { it.startsWith("PUT $dir/Zelda.state.auto ") }
+        assertEquals(2, puts.size) // A's, and B's that was refused
+        assertTrue(puts.all { it.endsWith("CreateOnly)") || it.contains("CreateOnly") })
+        assertEquals("TA", dav.text("$dir/Zelda.state.auto"))
+        assertEquals(sha("TA"), StateMeta.parse(dav.files["$dir/Zelda.state.auto.meta"]!!.bytes)!!.sha256)
+        assertTrue(b.index.isUnsent(core, "Zelda"))
+        assertEquals(listOf("Zelda"), b.full(g).asked) // the next run sees both
+        assertEquals("TB", String(b.local.states["$core/Zelda"]!!))
+    }
+
+    @Test fun aStateThatChangedAfterTheListingIsAskedAboutOrKept() {
+        for (otherSave in listOf(false, true)) {
+            val dav = StateFakeDav()
+            val g = game("Zelda")
+            val a = Device(dav, "A")
+            val b = Device(dav, "B")
+            bothHave(dav, a, b, g)
+            b.write(g, "TB")
+            b.states.noteEject(g, true)
+            val old = dav.files["$dir/Zelda.state.auto"]!!.etag
+            dav.afterList = {
+                dav.afterList = null
+                a.now += 1_000
+                a.write(g, "TY", save = if (otherSave) "SAVE Y" else "SAVE")
+                a.states.noteEject(g, true)
+                assertEquals(1, a.states.pushAfterExit(g, true).pushed.size)
+                dav.requests.clear()
+            }
+            val r = b.full(g)
+            assertTrue(dav.requests.none { it.contains(old) }) // never with what the listing showed
+            val kept = StateLayout.kept(core, "Zelda", sha("TY"))
+            if (otherSave) {
+                assertEquals(listOf("Zelda"), r.pushed)
+                assertEquals("TY", dav.text(kept))
+                assertEquals("TB", dav.text("$dir/Zelda.state.auto"))
+            } else {
+                assertEquals(listOf("Zelda"), r.asked)
+                assertEquals("TY", dav.text("$dir/Zelda.state.auto"))
+                assertTrue(dav.requests.none { it.startsWith("PUT") })
+            }
+        }
+    }
+
+    @Test fun anUploadThatIsNotSettledIsNeverJudgedByTheListing() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        bothHave(dav, a, b, g)
+        a.full(g)
+        a.index.setPending(core, "Zelda", StateIndex.Pending(sha("T9"), 2, 1, sha("SAVE"), "\"gone\""))
+        dav.requests.clear()
+        a.full(g)
+        assertTrue("STAT $dir/Zelda.state.auto" in dav.requests)
+    }
+
+    @Test fun theSameStateThatIsNotRecordedIsRecordedFromAFreshLook() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val b = Device(dav, "B")
+        bothHave(dav, Device(dav, "A"), b, g)
+        b.index.setBase(core, "Zelda", StateIndex.Base(sha("older"), "\"old\""))
+        dav.requests.clear()
+        b.full(g)
+        assertTrue("STAT $dir/Zelda.state.auto" in dav.requests)
+        assertEquals(sha("T0-Zelda"), b.index.base(core, "Zelda")!!.sha)
     }
 
     // -- ST7 -------------------------------------------------------------------------------------

@@ -14,6 +14,7 @@ slot draws its own menus. The things this fork added (Cloud Saves, Save Backups,
 ## What you notice
 - **One look.** Every page has slot's lettering, colours and sliding bar. The line under the title explains the row you are on.
 - **Settings show their value on the right.** Left and right change it, and also change it back. **Y** opens a longer explanation where there is one.
+- **Sync Now is on the MENU,** second from the top. It syncs saves and save states, then ROMs, on one page with one line that says how it went. **X** cancels: what has not started is skipped, and nothing is deleted or undone. Unlike ROM Sync's own SYNC NOW, it keeps to Wi-Fi Only, Only While Charging and Pause. It says "up to date" only when everything was looked at and nothing failed. More: [cloud-saves.md](cloud-saves.md), section 14.
 - **Library is shorter.** Save things are under **Library > Saves**, ROM things under **Library > ROM Sync**.
 - **Messages are short, at the top of the screen.** A problem waits until you have seen it.
 - **If a sync replaced a save on this device, you are told,** with the game's name. The old save is in that game's Save Backups > Backups; the whole story is in Help (Y) on the Cloud Saves page.
@@ -78,6 +79,7 @@ Android's toasts can't be replaced, timed by length or kept until seen. slot has
 | `K/ui/SlotAsk.kt` | `blocking(activity, none, timeoutMs)`: 120 s, 300 s for the folder transfer question |
 | `K/ui/SlotPrompt.kt`, `K/SlotModalDialog.kt` | the text entry; the window class, which also draws the Server Library's confirmations |
 | `K/ui/SlotNotice.kt`, `SlotNoticeBanner.kt` | the notice model and queue; the plate at the top of the front window |
+| `K/sync/SyncNow.kt`, `K/sync/android/SyncNowUi.kt` | MENU > Sync Now: the line, the page and the run (pure), and its Android side |
 | `K/ui/MenuNative.kt`, `R/menu_native.rs` | `palette()` and `textFace(text, kind, scale)` over JNI |
 | `K/roms/RomPages.kt`, `K/saves/SavePages.kt`, `K/saves/cloud/CloudPages.kt`, `K/ui/ShellPages.kt` | the pages, with a test file each |
 

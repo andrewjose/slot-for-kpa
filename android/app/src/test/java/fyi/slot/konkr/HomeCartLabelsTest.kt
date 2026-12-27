@@ -172,4 +172,16 @@ class HomeCartLabelsTest {
         val copier = ByteArray(512) + plain
         assertEquals(crc(plain), HomeCartLabels.checksums(ByteArrayInputStream(copier)).second)
     }
+
+    @Test fun aCartIsHashedOncePerRunUntilItsFileChanges() {
+        val rom = HomeCartLabels.Rom("content://hash-memo", "NES", "t", "f.nes", 100L, 5L, "", "")
+        var reads = 0
+        val read = { reads++; "AAAAAAAA" to (null as String?) }
+        repeat(3) { assertEquals("AAAAAAAA", HomeCartLabels.checksumsOf(rom, read).first) }
+        assertEquals(1, reads)
+        HomeCartLabels.checksumsOf(rom.copy(size = 101L), read)
+        assertEquals(2, reads)
+        HomeCartLabels.checksumsOf(rom.copy(size = 101L, modified = 6L), read)
+        assertEquals(3, reads)
+    }
 }

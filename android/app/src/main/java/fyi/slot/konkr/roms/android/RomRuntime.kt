@@ -15,6 +15,7 @@ import fyi.slot.konkr.saves.cloud.ReachNetwork
 import fyi.slot.konkr.roms.RomLiveState
 import fyi.slot.konkr.roms.RomQueue
 import fyi.slot.konkr.roms.RomRequestTracker
+import fyi.slot.konkr.roms.cancelled
 import fyi.slot.konkr.roms.RomWait
 import fyi.slot.konkr.roms.RomWaitPolicy
 import fyi.slot.konkr.roms.RomTransferGate
@@ -126,25 +127,29 @@ internal object RomRuntime {
         fyi.slot.konkr.roms.RomCancelFlags.request(id)
         val q = queue(ctx)
         val cur = q.get(id) ?: return false
+        own.remove(cur) // queued again later, it keeps to Wi-Fi Only like any other file
         if (cur.state == fyi.slot.konkr.roms.RomQState.RUNNING) return true
         // A finished item is not touched; anything waiting is dropped (the engine also stops if it just picked it).
         if (cur.state == fyi.slot.konkr.roms.RomQState.DONE || cur.state == fyi.slot.konkr.roms.RomQState.FAILED) {
             fyi.slot.konkr.roms.RomCancelFlags.consume(id)
             return false
         }
-        q.remove(id)
+        if (q.remove(id)) tracker(ctx).cancelled(listOf(cur))
         return true
     }
 
     /** Cancel All (test4, 7d): clears the queue here and now, cancels the running file, and stops a pending re-plan. */
     fun cancelAll(ctx: Context): Int {
         fyi.slot.konkr.roms.RomCancelFlags.cancelAll()
+        own.clear()
         cancelCurrent(ctx)
-        return queue(ctx).clearUnfinished()
+        val gone = queue(ctx).clearUnfinished()
+        tracker(ctx).cancelled(gone)
+        return gone.size
     }
 
-    /** True for a run Andrew started himself (Wi-Fi-only and charging-only do not apply to it). */
-    @Volatile var manualRun: Boolean = false
+    /** What Andrew asked for himself (Wi-Fi-only and charging-only do not apply to those files). */
+    val own = fyi.slot.konkr.roms.RomOwnRun()
 
     fun stateDir(ctx: Context): File = File(ctx.filesDir, "rom-sync")
 
@@ -201,7 +206,7 @@ internal object RomRuntime {
         return bm.isCharging
     }
 
-    /** Why transfers must wait now, or null ([RomWaitPolicy]). */
+    /** Why transfers must wait now, or null ([RomWaitPolicy]). The files of [own] pass the Wi-Fi and charger ones. */
     fun waitReason(ctx: Context): RomWait? = RomWaitPolicy.reason(
         userPaused = userPaused,
         playing = RomTransferGate.playing,
@@ -209,7 +214,7 @@ internal object RomRuntime {
         onUnmetered = onUnmetered(ctx),
         chargingOnly = chargingOnly(ctx),
         charging = isCharging(ctx),
-        manual = manualRun,
+        manual = false,
     )
 
     fun appVersion(ctx: Context): String = try {

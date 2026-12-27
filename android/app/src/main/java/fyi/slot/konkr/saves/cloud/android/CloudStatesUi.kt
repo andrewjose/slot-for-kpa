@@ -27,6 +27,7 @@ import fyi.slot.konkr.saves.cloud.DeviceTag
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.CancelScope
+import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.CloudPages
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudRuns
@@ -759,8 +760,11 @@ internal class CloudStatesUi(
             } finally {
                 token.end()
                 machine.abort()
-                report?.let(ran)
-                done(report)
+                try {
+                    report?.let(ran)
+                } finally {
+                    done(report) // whoever waits is always told
+                }
             }
         }
         if (!queued) {
@@ -773,18 +777,26 @@ internal class CloudStatesUi(
 
     /**
      * SYNC NOW, after the saves part ([CloudUi], network thread): the states of every game. [onDone] gets the report
-     * (null when nothing ran) and says how it went: one report for saves and states.
+     * and says how it went: one report for saves and states. The report is null when states are off or the run could
+     * not be made; one with [StateReport.notRun] set did not look at the games, and says why.
      */
     fun afterSavesSync(library: LibraryIndex, onDone: (StateReport?) -> Unit) {
         // One time budget per sync: the states get what the saves part left of the cap (a run that was stopped
         // never gets here: CloudUi.syncAll skips the states then), not a second full cap.
         val budget = CancelScope.current()?.remainingMs()
-        if (!enabled || (budget != null && budget < 1_000L)) {
-            if (enabled) toast(CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue"))
+        if (!enabled) {
             onDone(null)
             return
         }
-        report("sync", whole = true, budgetMs = budget, done = { onDone(it?.takeIf { r -> r.notRun == null }) }) {
+        if (budget != null && budget < 1_000L) {
+            toast(CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue"))
+            onDone(StateReport().also {
+                it.notRun = "time cap reached"
+                it.stopped = CancelScope.stopped() ?: CancelToken.Reason.TIMED_OUT
+            })
+            return
+        }
+        report("sync", whole = true, budgetMs = budget, done = onDone) {
             engine()?.let { e -> now(library)?.let { e.syncAll(it, automatic = false) } }?.also { keepStatus(it) }
         }
     }

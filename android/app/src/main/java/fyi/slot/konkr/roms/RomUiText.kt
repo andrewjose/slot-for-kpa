@@ -89,8 +89,8 @@ internal object RomUiText {
         RomRunState.WAITING_SERVER -> "Waiting for the server (busy with an earlier upload), trying again"
         RomRunState.ERROR -> live.reason ?: "Stopped"
         RomRunState.IDLE ->
-            if (lastFailMs != null && cause != null) "Last check failed " + ago(nowMs, lastFailMs) + ": " + cause.text
-            else if (lastCheckMs == null) "Idle. Not checked yet." else "Idle. Last check " + ago(nowMs, lastCheckMs) + "."
+            if (lastFailMs != null && cause != null) "Last sync failed " + ago(nowMs, lastFailMs) + ": " + cause.text
+            else if (lastCheckMs == null) "Idle. Not synced yet." else "Idle. Last sync " + ago(nowMs, lastCheckMs) + "."
     }
 
     /** A system row's values, in the order left / right and A step through them ([nextMode]). */
@@ -163,7 +163,7 @@ internal object RomUiText {
         val dev = RomPcRules.folderOf(deviceName)
         val out = StringBuilder("This device is \"$dev\". On the PC, in your ROM folder:\n" +
             RomPcRules.shownPath(dev) + "\n")
-        if (list == null) return out.append("Not read from the PC yet. Tap Check Now on the ROM Sync page.").toString()
+        if (list == null) return out.append("Not read from the PC yet. Press Sync Now on the ROM Sync page.").toString()
         if (list.device != dev) out.append("\nThe copy below is from the old name \"${list.device}\".")
         if (list.problem != null) out.append("\n${list.file}: not used, ${list.problem}. The last good rules stay.")
         else if (list.file == null) out.append("\nNo file there now, so nothing extra is skipped.")
@@ -263,14 +263,14 @@ internal object RomUiText {
     /** Server Library failed to open (RomUi). */
     fun serverLibraryOpenFailed(): String = wire("E", "Couldn't open the Server Library")
 
-    /** Check Now / automatic pass: the server did not answer (RomUi). */
+    /** Sync Now / automatic pass: the server did not answer (RomUi). */
     fun serverUnreachable(): String = wire("E", "Server can't be reached")
 
-    /** Check Now could not get a fresh list: the cause is named. */
+    /** Sync Now could not get a fresh list: the cause is named. */
     fun checkFailed(cause: RomFailCause?): String =
         if (cause == null) serverUnreachable() else wire("E", "Server can't be reached", cause.text)
 
-    /** Check Now: the smallest download does not fit. */
+    /** Sync Now: the smallest download does not fit. */
     fun noSpace(needed: Long, free: Long): String =
         wire("E", "Not enough space", RomSyncPlan.fmt(needed) + " needed, " + RomSyncPlan.fmt(free.coerceAtLeast(0L)) + " free")
 
@@ -281,7 +281,7 @@ internal object RomUiText {
     /** Server Library: Sync needs a list the server gave just now. */
     fun listTooOld(): String = wire("E", "Sync needs a new server list", "The server can't be read now. Get still works")
 
-    /** Check Now with no ROM folder at all. */
+    /** Sync Now with no ROM folder at all. */
     fun noFolderYet(): String = wire("E", "No ROM folder yet", "Library > ROM Folder")
 
     /** Server Library: the ROM folder of a system can't be read; [sys] is the upper-case system name. */
@@ -295,7 +295,7 @@ internal object RomUiText {
         if (listingOk) wire("N", "Nothing to transfer")
         else wire("N", "Server list is out of date", "Only safe downloads were planned")
 
-    /** Check Now with no system turned on. */
+    /** Sync Now with no system turned on. */
     fun allOff(): String = wire("N", "Every system is Off", "Turn one on in Sync Settings")
 
     /** Server Library: Cancel on the running file (ServerLibraryActivity). */

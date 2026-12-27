@@ -309,4 +309,129 @@ class RomRequestsTest {
         p.refresh()
         assertEquals(1, p.clearFinished())
     }
+
+    // ------------------------------------------------------------------------------------ cancel and orphans
+
+    private class QueueHost(val queue: RomQueue, val paths: Map<String, List<String>>) : RomRequestHost {
+        override fun units(): List<RomUnit> = emptyList()
+        override fun getUnits(unitIds: Set<String>, requestId: String, dryRun: Boolean) = RomHostResult(0, 0)
+        override fun bulk(op: String, system: String?, requestId: String, dryRun: Boolean): RomHostResult {
+            var n = 0
+            for (p in paths[system].orEmpty()) if (queue.addFor(RomQueueItem("", "get", p, null, 1, null, null, "/x"), requestId)) n++
+            return RomHostResult(n, n.toLong())
+        }
+        override fun queueItems(): List<RomQueueItem> = queue.snapshot()
+    }
+
+    private val three = mapOf("snes" to listOf("snes/a.sfc", "snes/b.sfc", "snes/c.sfc"), "gba" to listOf("gba/d.gba"))
+
+    private fun bulkReq(id: String, system: String) = req(id, "sync", "{\"system\":\"$system\"}", yes = true)
+
+    private fun cancel(q: RomQueue, t: RomRequestTracker, path: String) {
+        val item = q.snapshot().first { it.path == path }
+        assertTrue(q.remove(item.id))
+        t.cancelled(listOf(item))
+    }
+
+    @Test fun cancellingTheOnlyWaitingFileFailsTheRequest() {
+        serverFile(bulkReq("r-1", "gba"))
+        val q = RomQueue(); val tracker = RomRequestTracker()
+        val p = proc(QueueHost(q, three), tracker = tracker)
+        p.refresh()
+        assertEquals(RomReqState.QUEUED, tracker.get("r-1")!!.state)
+        cancel(q, tracker, "gba/d.gba")
+        val before = dav.etagOf(qpath)
+        p.refresh()
+        assertEquals(RomReqState.FAILED, tracker.get("r-1")!!.state)
+        assertEquals("sync gba: cancelled on the device", tracker.get("r-1")!!.summary)
+        assertEquals(1, p.clearFinished())
+        assertEquals(PutCondition.IfMatch(before!!), dav.puts.last().condition)
+    }
+
+    @Test fun cancelAllFailsBothRequests() {
+        serverFile(bulkReq("r-1", "snes"), bulkReq("r-2", "gba"))
+        val q = RomQueue(); val tracker = RomRequestTracker()
+        val p = proc(QueueHost(q, three), tracker = tracker)
+        p.refresh()
+        tracker.cancelled(q.clearUnfinished())
+        p.onQueue(q.snapshot())                                   // nothing is left in the queue
+        assertEquals("sync snes: cancelled on the device", tracker.get("r-1")!!.summary)
+        assertEquals("sync gba: cancelled on the device", tracker.get("r-2")!!.summary)
+    }
+
+    @Test fun cancellingOneOfThreeFailsOnceTheOthersFinish() {
+        serverFile(bulkReq("r-1", "snes"))
+        val q = RomQueue(); val tracker = RomRequestTracker(File(tmp.root, "requests.json"))
+        val p = proc(QueueHost(q, three), tracker = tracker)
+        p.refresh()
+        cancel(q, tracker, "snes/b.sfc")
+        p.onQueue(q.snapshot())
+        assertEquals(RomReqState.QUEUED, tracker.get("r-1")!!.state)
+        assertEquals(1, RomRequestTracker(File(tmp.root, "requests.json")).get("r-1")!!.cancelled)
+        q.snapshot().forEach { q.setState(it.id, RomQState.DONE) }
+        p.onQueue(q.snapshot())
+        assertEquals(RomReqState.FAILED, tracker.get("r-1")!!.state)
+        assertEquals("sync snes: cancelled on the device, 2 of 3 files done", tracker.get("r-1")!!.summary)
+    }
+
+    @Test fun aRestoredRequestWithNoItemsClosesAtTheNextRefresh() {
+        serverFile(bulkReq("r-1", "gba"))
+        val tracker = RomRequestTracker()
+        tracker.put(RomReqEntry("r-1", RomReqState.QUEUED, "sync gba: 1 file", expected = 1))
+        proc(QueueHost(RomQueue(), three), tracker = tracker).refresh()
+        assertEquals("sync gba: its transfers are no longer queued on this device", tracker.get("r-1")!!.summary)
+        assertEquals(RomReqState.FAILED, tracker.get("r-1")!!.state)
+    }
+
+    @Test fun aRequestHandledInThisRefreshIsNotAnOrphan() {
+        serverFile(bulkReq("r-1", "gba"))
+        val tracker = RomRequestTracker()
+        // a host whose queue already lost the item again: the request still is judged only from the next refresh on
+        val host = object : RomRequestHost {
+            override fun units(): List<RomUnit> = emptyList()
+            override fun getUnits(unitIds: Set<String>, requestId: String, dryRun: Boolean) = RomHostResult(0, 0)
+            override fun bulk(op: String, system: String?, requestId: String, dryRun: Boolean) = RomHostResult(1, 1)
+            override fun queueItems(): List<RomQueueItem> = emptyList()
+        }
+        val p = proc(host, tracker = tracker)
+        p.refresh()
+        assertEquals(RomReqState.QUEUED, tracker.get("r-1")!!.state)
+        p.refresh()
+        assertEquals(RomReqState.FAILED, tracker.get("r-1")!!.state)
+    }
+
+    @Test fun anAlreadyQueuedFileTakesTheRequestAndEndsIt() {
+        serverFile(bulkReq("r-1", "gba"))
+        val q = RomQueue(); val tracker = RomRequestTracker()
+        q.add(RomQueueItem("", "get", "gba/d.gba", null, 1, null, null, "/x"))
+        val p = proc(QueueHost(q, three), tracker = tracker)
+        p.refresh()
+        assertEquals("r-1", q.snapshot().single().requestId)
+        assertEquals(RomReqState.QUEUED, tracker.get("r-1")!!.state)
+        q.setState(q.snapshot().single().id, RomQState.DONE)
+        p.onQueue(q.snapshot())
+        assertEquals(RomReqState.DONE, tracker.get("r-1")!!.state)
+    }
+
+    @Test fun aFileAnotherRequestQueuedOrAlreadyDoneIsNotCounted() {
+        val q = RomQueue()
+        val item = RomQueueItem("", "get", "gba/d.gba", null, 1, null, null, "/x")
+        assertTrue(q.addFor(item, "r-1"))
+        assertFalse(q.addFor(item, "r-2"))
+        assertTrue(q.addFor(item, null))
+        assertEquals("r-1", q.snapshot().single().requestId)
+        q.setState(q.snapshot().single().id, RomQState.DONE)
+        assertFalse(q.addFor(item, "r-3", planStarted = "2000-01-01T00:00:00Z"))
+        // so that request ends as "nothing to fetch"
+        serverFile(bulkReq("r-4", "gba"))
+        val tracker = RomRequestTracker()
+        val host = object : RomRequestHost {
+            override fun units(): List<RomUnit> = emptyList()
+            override fun getUnits(unitIds: Set<String>, requestId: String, dryRun: Boolean) = RomHostResult(0, 0)
+            override fun bulk(op: String, system: String?, requestId: String, dryRun: Boolean) =
+                RomHostResult(if (q.addFor(item, requestId, "2000-01-01T00:00:00Z")) 1 else 0, 1)
+        }
+        proc(host, tracker = tracker).refresh()
+        assertEquals("sync gba: nothing to fetch, already on this device", tracker.get("r-4")!!.summary)
+    }
 }

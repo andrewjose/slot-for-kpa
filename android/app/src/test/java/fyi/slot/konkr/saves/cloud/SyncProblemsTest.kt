@@ -90,6 +90,20 @@ class SyncProblemsTest {
         )) assertNull(why, ProblemText.parse(ProblemSource.STATE, "G: $why", false))
     }
 
+    @Test fun aStateBehindAnUnfinishedOneIsListedAtOnce() {
+        val p = ProblemText.parse(ProblemSource.STATE,
+            "G: the cloud state was never finished by its device; this device's state is not uploaded", false)!!
+        assertEquals("G", p.item)
+        assertTrue(!p.retrying)
+        val a = ledger()
+        a.update(ProblemSource.STATE, listOf(p), 1L) { false }
+        assertEquals(1, a.visible().size)
+        assertEquals(1, a.take())
+        for (why in listOf("the cloud state is being written or has no description",
+            "the cloud state changed during the sync (its description arrived)"))
+            assertTrue(why, ProblemText.parse(ProblemSource.STATE, "G: $why", false)!!.retrying)
+    }
+
     @Test fun whyAGameIsLeftOut() {
         assertNull(CloudLayout.whyLeftOut("FCEUmm", "Time Twist - Rekishi no Katasumi de... (English v1.1)"))
         assertNull(CloudLayout.whyLeftOut("", "An app"))

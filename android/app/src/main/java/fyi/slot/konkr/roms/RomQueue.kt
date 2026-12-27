@@ -210,6 +210,21 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         id
     }
 
+    /**
+     * [add] for a plan made for a request ([requestId], null: none). An open item nobody asked for takes the request's
+     * id. True when the item now counts for this plan: with a request, only when it carries that request's id, so a
+     * request never waits for a file that another one queued or that is already done.
+     */
+    fun addFor(item: RomQueueItem, requestId: String?, planStarted: String = ""): Boolean = synchronized(lock) {
+        val id = add(item.copy(requestId = requestId), planStarted)
+        if (requestId == null) return true
+        var cur = get(id) ?: return false
+        if (cur.requestId == null && cur.state != RomQState.DONE && cur.state != RomQState.FAILED) {
+            cur = update(id) { it.copy(requestId = requestId) } ?: return false
+        }
+        cur.requestId == requestId
+    }
+
     /** Applies [change] to the item and saves. Returns the new item, or null when it is gone. */
     fun update(id: String, change: (RomQueueItem) -> RomQueueItem): RomQueueItem? = synchronized(lock) {
         val idx = items.indexOfFirst { it.id == id }
@@ -298,12 +313,12 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         before - items.size
     }
 
-    /** Cancel all: drops everything that is not finished. Part files stay (the sink keeps them 7 days). */
-    fun clearUnfinished(): Int = synchronized(lock) {
-        val n = items.count { it.state != RomQState.DONE && it.state != RomQState.FAILED }
+    /** Cancel all: drops everything that is not finished and returns it. Part files stay (the sink keeps them 7 days). */
+    fun clearUnfinished(): List<RomQueueItem> = synchronized(lock) {
+        val gone = items.filter { it.state != RomQState.DONE && it.state != RomQState.FAILED }
         items.removeAll { it.state != RomQState.DONE && it.state != RomQState.FAILED }
         persistLocked()
-        n
+        gone
     }
 
     /**
@@ -395,11 +410,11 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
      * of its game (test5 round 2). Data files that left the queue unfinished fail their sheets, and a cue/gdi/ccd/mds
      * that left unfinished fails its `.m3u` ([remove], [clearFinished], [trim]).
      */
-    fun next(): RomQueueItem? = synchronized(lock) {
-        pick(false) ?: pick(true)
+    fun next(allowed: (RomQueueItem) -> Boolean = { true }): RomQueueItem? = synchronized(lock) {
+        pick(false, allowed) ?: pick(true, allowed)
     }
 
-    private fun pick(push: Boolean): RomQueueItem? {
+    private fun pick(push: Boolean, allowed: (RomQueueItem) -> Boolean): RomQueueItem? {
         val active = items.withIndex().filter { (_, it) -> it.isPush == push && (it.state == RomQState.QUEUED || it.state == RomQState.RUNNING) }
         if (active.isEmpty()) return null
         val total = HashMap<String, Long>()
@@ -426,7 +441,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
             marked = true
         }
         if (marked) persistLocked()
-        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !held(it) && !RomTransferGate.holds(it) }
+        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !held(it) && !RomTransferGate.holds(it) && allowed(it) }
             .minWithOrNull(compareBy<IndexedValue<RomQueueItem>>({ total[romUnitKey(it.value)] ?: 0L }, { first[romUnitKey(it.value)] ?: 0 }, { it.index }))
             ?.value
     }
@@ -436,7 +451,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
      * before [current] once it steps aside (test4 yield): for a running download only waiting downloads count, for a
      * running upload any waiting item does. Items of [current]'s own unit or folder and sheets never count.
      */
-    fun smallerWaiting(current: RomQueueItem, limit: Long): Boolean = synchronized(lock) {
+    fun smallerWaiting(current: RomQueueItem, limit: Long, allowed: (RomQueueItem) -> Boolean = { true }): Boolean = synchronized(lock) {
         val total = HashMap<String, Long>()
         for (it in items) {
             if (it.state != RomQState.QUEUED && it.state != RomQState.RUNNING && it.id != current.id) continue
@@ -447,7 +462,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         val curTotal = total[(if (current.isPush) "p:" else "d:") + romUnitKey(current)] ?: current.size
         val curUnit = romUnitKey(current)
         items.any {
-            if (it.id == current.id || it.state != RomQState.QUEUED || romIsSheet(it.path) || RomTransferGate.holds(it)) return@any false
+            if (it.id == current.id || it.state != RomQState.QUEUED || romIsSheet(it.path) || RomTransferGate.holds(it) || !allowed(it)) return@any false
             if (!current.isPush && it.isPush) return@any false
             if (romUnitKey(it) == curUnit) return@any false  // its own game (sibling bins); sheets are skipped above
             val t = total[(if (it.isPush) "p:" else "d:") + romUnitKey(it)] ?: it.size
@@ -495,6 +510,40 @@ internal object RomWaitPolicy {
         if (!manual && wifiOnly && !onUnmetered) return RomWait.WIFI
         if (!manual && chargingOnly && !charging) return RomWait.CHARGING
         return null
+    }
+}
+
+/**
+ * The files the player asked for himself (ROM Sync's SYNC NOW, a transfer's Retry or Resume, the Server Library's
+ * Get): Wi-Fi Only and Only While Charging do not apply to them, and to nothing else in the queue. Held in memory until
+ * the run that takes them has ended. By operation and path, so a re-plan of the same file keeps it.
+ */
+internal class RomOwnRun {
+    private val keys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun key(op: String, path: String) = op + "|" + romKey(path)
+
+    fun add(op: String, path: String) { keys.add(key(op, path)) }
+
+    /** Every file of [of]'s game that goes the same way: a disc's sheet waits for its data files and the other way round. */
+    fun addGame(items: List<RomQueueItem>, of: RomQueueItem) {
+        val game = romUnitKey(of)
+        for (i in items) if (i.isPush == of.isPush && romUnitKey(i) == game) add(i.op, i.path)
+    }
+
+    fun covers(item: RomQueueItem): Boolean = key(item.op, item.path) in keys
+
+    fun remove(item: RomQueueItem) { keys.remove(key(item.op, item.path)) }
+
+    fun clear() = keys.clear()
+
+    /**
+     * A run of the queue is over. [drained]: it ended because nothing of these was left to run, so one that is queued
+     * now was asked for just as it ended and keeps its mark for the run that follows. Otherwise all are dropped.
+     */
+    fun runEnded(items: List<RomQueueItem>, drained: Boolean) {
+        val queued = if (drained) items.filter { it.state == RomQState.QUEUED }.mapTo(HashSet()) { key(it.op, it.path) } else emptySet<String>()
+        keys.retainAll(queued)
     }
 }
 

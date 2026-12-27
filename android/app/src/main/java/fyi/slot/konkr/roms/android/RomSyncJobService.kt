@@ -65,7 +65,7 @@ class RomSyncJobService : JobService() {
         val queue = RomRuntime.queue(ctx)
         if (queue.pending() == 0 || stop) return false
         try {
-            RomTransferService.start(ctx, false)
+            RomTransferService.start(ctx)
             return false
         } catch (e: IllegalStateException) {
             // ForegroundServiceStartNotAllowedException (Android 12+): run the queue inside this job instead.

@@ -10,10 +10,17 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 ### Shelf
 
+- **Sync Now on the MENU (test24).** The second row syncs saves and states, then ROMs, on one page with one status line; X cancels what has not started. It keeps to Wi-Fi Only, Only While Charging and Pause and turns no system on. About is now reached by scrolling. It says "up to date" only when everything was looked at: save states that could not be checked, items that went to Didn't Sync and failed game transfers are named, and when nothing moved but something will be tried again it says `Saves: N left for later`. ROM Sync's "Check Now" row is renamed SYNC NOW: unlike the MENU row, what it queues still downloads on mobile data and off the charger. Retry, Resume and the Server Library's Get do the same for the game you chose, and none of them lets other queued files through any more. With nothing queued, ROM Sync no longer says "Everything is up to date" when it is paused, or when Wi-Fi Only or Only While Charging has kept it from checking for ten minutes. Details: `docs/cloud-saves.md`, section 14.
+- **Fewer requests in a sync of save states (test24).** A game with nothing to send or fetch is now judged from its folder's list instead of being asked about one by one, and several library changes in a row (ROMs deleted one by one) start one sync, 5 to 20 seconds later, instead of one each. Not timed on a device. Details: `docs/cloud-states.md`, section 9.
+- **Labels do less repeated work (test24).** One name list is downloaded once instead of twice, a network flicker no longer starts a pass with nothing to do, and a disc or cartridge already read is not read again while slot stays open. The Debug Log now times each step. No speed-up has been measured. Details: `docs/late-labels.md`.
 - **Debug Log: Fast Forward sound summary (test22).** When a Fast Forward ends, one line says whether the sound switch was on, how it was played and how much audio reached the speaker, to track down a silent Fast Forward.
 - **Delete a game from this device:** SELECT on a game, then L1. It asks first, starting on Cancel, and warns when no other copy is known. When identical copies of the game are in several folders, a tick list asks which copies to delete; nothing is ticked at the start. All discs go; saves and states stay. Your server keeps its copy, and ROM Sync does not download the game again until you use Get.
 
 ### Saves
+
+- **A save state one device never finished uploading no longer blocks the others (test24).** After ten minutes, a device with a newer state for the same save keeps a copy of the unfinished one on the server and puts its own in place. When that can't be done safely because the server gives no way to check, the game is listed under Didn't Sync. Details: `docs/cloud-states.md`, section 9.
+- **No silent sync failures (test23).** Cloud Saves has a Didn't Sync list with the reason for each item that could not sync and will not sort itself out, and slot says so once. A state left alone on purpose gets its own notice.
+- **Fixed (test23):** a name containing ".." now syncs; a rejected "newer state is coming" announcement to the server; an entry stuck on "look for save again"; Restore Autosave and Gambatte Polaroids from another device; labels for WonderSwan and Neo Geo Pocket retry by themselves, and "Saving labels" no longer stays on screen.
 
 - **Fixed: Save Backups could look in the wrong system for some zipped games.**
 
@@ -23,6 +30,8 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 ### ROM Sync
 
+- **A request from the PC ends when you cancel its downloads (test24).** It showed "queued" for ever; it now shows failed, "cancelled on the device". The same goes for a request whose downloads are no longer in the queue.
+- **No more busy loop (test24).** When the queue runs and nothing moves, slot now waits one second before it tries again.
 - **The Server Library fits small square screens:** one list, L1/R1 change the system, START opens the actions. Larger screens are unchanged.
 - **Debug requests (off by default):** your PC can ask a device for its status and Debug Log. Needs the new save server.
 - **Every system now starts Off.** Systems you set keep their setting. A system you never set is Off after the update: its games here are not updated and new ones are not offered for upload until you turn it on. Tap order: Off, On demand, Auto-sync.

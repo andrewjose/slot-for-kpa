@@ -47,8 +47,33 @@ internal object DiscLabels {
 
     private val retry = AutoLabelRetryPolicy()
 
+    /** A disc is identified once per run of the app: its product code, and the box chosen for it. */
+    private val serials = LabelMemo<String>()
+    private val choices = LabelMemo<String>()
+
+    internal fun serialOf(disc: Disc, read: () -> String?): String? =
+        serials.get(disc.uri, disc.size, disc.modified)
+            ?: read()?.also { serials.put(disc.uri, disc.size, disc.modified, it) }
+
+    /** `pick`: the name, and whether it was chosen with everything at hand (else not kept). */
+    internal fun chosen(disc: Disc, pick: () -> Pair<String?, Boolean>): String? {
+        choices.get(disc.uri, disc.size, disc.modified)?.let { return it.ifEmpty { null } }
+        val (name, settled) = pick()
+        if (settled) choices.put(disc.uri, disc.size, disc.modified, name.orEmpty())
+        return name
+    }
+
+    private fun forgetIdentity(uri: String) {
+        serials.forget(uri)
+        choices.forget(uri)
+    }
+
     /** Redo All Labels: this session's finished and failed carts are tried again. */
-    fun forgetTries() = retry.forgetAll()
+    fun forgetTries() {
+        retry.forgetAll()
+        serials.clear()
+        choices.clear()
+    }
 
     internal fun rearmExhausted(nowMs: Long): Int = retry.rearmExhausted(nowMs)
 
@@ -64,6 +89,7 @@ internal object DiscLabels {
      *  until a new one is saved over it, so a failed rescrape loses nothing. */
     internal fun forgetOne(context: Context, uri: String) {
         retry.reset(uri)
+        forgetIdentity(uri)
         try {
             val all = discs(context)
             val state = state(context, all)
@@ -220,7 +246,9 @@ internal object DiscLabels {
         val titles = ArrayList<String>()
         if (disc.platform == Systems.PSX || disc.platform == Systems.PS2) {
             val ext = name.substringAfterLast('.', "").lowercase()
-            val serial = DiscId.serial(context, disc.firstUri, ext)
+            val serial = serialOf(disc) {
+                LabelTiming.time(LabelTiming.Kind.HASH) { DiscId.serial(context, disc.firstUri, ext) }
+            }
             if (serial != null) {
                 val official = ArtCatalogs.discNames(context, disc.platform, serial, shouldContinue)
                 val have = boxes.map { it.name }.toHashSet()
@@ -387,7 +415,13 @@ internal object DiscLabels {
         if (missing.isEmpty()) return false
         val now = android.os.SystemClock.elapsedRealtime()
         var done = 0
-        for (disc in missing.filter { retry.ready(it.uri, now) }) {
+        val due = missing.filter { retry.ready(it.uri, now) }
+        var saved = 0
+        var notFound = 0
+        var retried = 0
+        val started = LabelTiming.clock()
+        LabelTiming.reset()
+        for (disc in due) {
             if (!shouldContinue() || done >= MAX_PER_PASS) break
             done++
             var outcome = "NOT_FOUND"
@@ -403,7 +437,9 @@ internal object DiscLabels {
                     // scans fit the AES cart's well); LaunchBox's cart scan and
                     // libretro's box art stay behind it, in that order.
                     try {
-                        NeoGeoArt.fetch(context, fileName, disc.title)?.let { scan ->
+                        LabelTiming.time(LabelTiming.Kind.OWN) {
+                            NeoGeoArt.fetch(context, fileName, disc.title)
+                        }?.let { scan ->
                             shrink(scan)?.let { cut ->
                                 png = cut
                                 name = fileName
@@ -419,8 +455,10 @@ internal object DiscLabels {
                     // Cart or disc art first; the box exactly as before when
                     // LaunchBox has none (or can't be reached right now).
                     try {
-                        LaunchBoxArt.fetch(context, disc.platform, fileName, LaunchBoxArt.Kind.MEDIA,
-                            shouldContinue)?.let { media ->
+                        LabelTiming.time(LabelTiming.Kind.SOURCE) {
+                            LaunchBoxArt.fetch(context, disc.platform, fileName, LaunchBoxArt.Kind.MEDIA,
+                                shouldContinue)
+                        }?.let { media ->
                             if (isImage(media.bytes)) {
                                 CartArt.labelPng(media.bytes, disc.platform)?.let { cut ->
                                     png = shrink(cut)
@@ -441,14 +479,22 @@ internal object DiscLabels {
                         outcome = "NETWORK_ERROR"
                         continue
                     }
-                    name = choose(context, disc, boxes, shouldContinue)
-                    png = name?.let { cover(disc.platform, it, shouldContinue) }
+                    name = chosen(disc) {
+                        val pick = choose(context, disc, boxes, shouldContinue)
+                        // Without the Redump list the pick is by file name only: asked again.
+                        val byCode = disc.platform == Systems.PSX || disc.platform == Systems.PS2
+                        pick to (shouldContinue() && (!byCode ||
+                            ArtCatalogs.dat(context, disc.platform, shouldContinue) != null))
+                    }
+                    png = name?.let { LabelTiming.time(LabelTiming.Kind.SOURCE) { cover(disc.platform, it, shouldContinue) } }
                     japanese = name?.contains("(Japan", ignoreCase = true) == true
                     if (png == null) {
                         // libretro has no box close enough: LaunchBox's
                         // (Andrew, 2026-11-29).
                         if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
-                        LaunchBoxArt.box(context, disc.platform, fileName, shouldContinue)?.let { box ->
+                        LabelTiming.time(LabelTiming.Kind.SOURCE) {
+                            LaunchBoxArt.box(context, disc.platform, fileName, shouldContinue)
+                        }?.let { box ->
                             if (isImage(box.bytes)) {
                                 png = shrink(box.bytes)
                                 name = box.name
@@ -492,10 +538,17 @@ internal object DiscLabels {
                         if (trouble != null) retry.outage(disc.uri, at, trouble) else retry.transient(disc.uri, at)
                     }
                 }
+                when (outcome) {
+                    "SAVED" -> saved++
+                    "NOT_FOUND" -> notFound++
+                    "NETWORK_ERROR" -> retried++
+                }
                 Log.i(TAG, "DISC_ART_RESULT $outcome [${disc.platform}] ${disc.title.take(90)}")
             }
             Thread.sleep(100L)
         }
+        if (due.isNotEmpty()) Log.i(LabelTiming.TAG, LabelTiming.step("disc", due.size, saved, notFound,
+            retried, LabelTiming.clock() - started))
         if (dirty) try {
             writeAtomic(File(context.filesDir, STATE), state.toString().toByteArray(Charsets.UTF_8))
         } catch (error: Exception) {

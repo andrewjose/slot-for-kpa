@@ -133,7 +133,7 @@ Inputs: local `L` (sha, size, made, paired save or null), remote `R` (from a tru
 | Condition | Action |
 |---|---|
 | no L, no remote | NOTHING |
-| remote present, sidecar untrusted | SKIP_REMOTE_UNKNOWN |
+| remote present, sidecar untrusted | SKIP_REMOTE_UNKNOWN (3.3.0-test24: may become PUSH, section 9) |
 | R.size or L.size > 64 MiB | SKIP_TOO_BIG |
 | no L | PULL if R.save == S else SKIP_PAIRING |
 | no remote | PUSH_NEW if L.save == S else SKIP_UNPAIRED_LOCAL |
@@ -186,7 +186,7 @@ The state's `save=` value, the index's `P` pairs, the marker and every compariso
 | Call | Thread | Automatic? | Network |
 |---|---|---|---|
 | `CloudStatesUi.onGameExited(uri, coreKey, state)` -> `pushAfterExit` | game loader -> `slot-cloud-states` | yes | stat + sidecar GET, state PUT (streamed), sidecar PUT |
-| `CloudUi.syncAll` Done -> `afterSavesSync` -> `syncAll(library, automatic = !interactive)` | `slot-cloud-states` | after a scan: yes; SYNC NOW: no | per game: stat + sidecar, transfers as decided |
+| `CloudUi.syncAll` Done -> `afterSavesSync` -> `syncAll(library, automatic = !interactive)` | `slot-cloud-states` | after a scan: yes; SYNC NOW: no | per game: stat + sidecar, transfers as decided (3.3.0-test24: idle games are judged from the folder listing, section 9) |
 | `beforeLaunch(..., cloudCheckAt)` -> `launchCheck` | game loader | yes | only with Wait on and time left of the 2 s: stat + sidecar |
 | offer accepted -> `acceptOffer` | game loader | (player's choice) | GET (streamed) if not already downloaded |
 | `prefetch` (Wait off) | `slot-cloud-states` | yes | stat + sidecar, GET into `incoming/` |
@@ -369,3 +369,101 @@ Treating "known here, in no slot" as always deleted stopped a restored copy from
 of three devices), `CloudManualStatesTest`, `ManualStateLinksTest`, `tools/save-server/test_prune_versions.py`.
 Build notes: [round-b-spec/changes/B1.md](round-b-spec/changes/B1.md), [B2.md](round-b-spec/changes/B2.md),
 [B3.md](round-b-spec/changes/B3.md).
+
+## 9. Fewer requests, and states that were never finished (3.3.0-test24)
+
+Not tried on a device. No time was measured.
+
+### 9.1 Plain language
+
+**A shorter conversation with the server.** To sync save states, slot. asked the server about your games one at a
+time, even when nothing had changed. It now reads each folder's list once and only asks about a game when there may be
+something to do. You should notice the cloud icon busy for less time, but that has not been timed.
+
+**One sync after several changes.** Deleting three games in a row used to start a sync for each. slot. now waits until
+you stop (5 seconds, at most 20) and syncs once.
+
+**A half-finished upload.** If a device sends a save state and stops before it finishes (battery, lost network), the
+other devices did not know what that state was and left it alone for ever. Now, after ten minutes, a device that has a
+newer state for the same save can take its place. The unfinished one is **kept on the server** first, under its own
+name; it can be fetched from the PC but not loaded in the app. If slot. can't be sure it is safe (some servers give no
+way to check), nothing is replaced and the game is listed under **Didn't Sync**.
+
+### 9.2 Engineer level
+
+**Listing instead of one query per item.** This is the N+1 query problem. A full run already fetched a directory
+listing per emulator folder, then sent one metadata request per game plus one small download for that game's
+description file (the *sidecar*). Now the listing, together with sidecars cached by their version tag (ETag), answers
+for games with nothing to do. The trust rule is the usual one for a cache: **a cached answer may only lead to "do
+nothing"**, or to a create-only upload that fails harmlessly if the file appeared meanwhile. Anything that sends over,
+fetches, asks or records something new reads the server again first and decides again.
+
+| Full run, from the server log (before) | Requests |
+|---|---|
+| AYN Thor | 122 to 162 |
+| RG Rotate | 172 to 194 |
+
+Expected after, **an estimate and not a measurement**: about 30 (Thor) and 35 to 48 (Rotate) for a run with nothing to
+do. The first run after the update still downloads each cloud state's sidecar once, then caches it. The save-file sync
+was already listing-driven and is unchanged.
+
+**Debouncing.** Library changes are now collected like keystrokes in a search box: each change re-arms a 5 s timer,
+with a 20 s ceiling so that a steady stream cannot postpone the run for ever.
+
+**The abandoned upload.** A state upload is two writes, the file and then its sidecar, with no transaction around them.
+A device that dies in between leaves a file nobody can interpret. It may now be replaced, under a strict rule: it is
+really abandoned (ten minutes by the **server's** clock), the replacing device has something new that belongs to the
+save it has now, and a copy of the old bytes is made **and verified by content hash** before the overwrite. The
+overwrite is still a compare-and-swap (`If-Match`). Trade-off: a very slow uploader could be overtaken; its own next
+run finds its bytes kept and treats them as its last synced state, so nothing is lost.
+
+### 9.3 Deep technical
+
+**Listing answers** (`saves/cloud/CloudStates.kt`).
+- `listing(core)` returns `Listed(listing, takenNanos)`; `runLocked` and `pullFor` pass it to `syncOne` / `lookAt`.
+  Eject, snapshot and prefetch pass none.
+- `remoteFromListing` answers only if the listing is at most `StateLimits.LISTING_FRESH_MS` (60 000 ms) old and there
+  is no pending upload record for the game. No state entry, or size 0: `Absent`. Otherwise it needs the `.meta` entry's
+  ETag, a cached sidecar for exactly that ETag, and `describes(meta, entry, game)`; else `null` (ask the server).
+- `remote()` now caches a valid sidecar with `StateIndex.setSidecar` (existing `C` lines, no format change).
+- `settledByListing` lets these stand: `NOTHING`, `SKIP_PAIRING`, `SKIP_UNPAIRED_LOCAL`, `UNDECIDED`, `SKIP_TOO_BIG`,
+  `SKIP_SMALLER`, `PUSH_NEW` with no remote, and `RECORD_BASE` **only when the recorded base already has this sha and
+  this ETag** (the spec would have re-read every `RECORD_BASE`, which is every game that is in step). `PUSH`, `PULL`,
+  `ASK` and `SKIP_REMOTE_UNKNOWN` always `stat` again.
+- Manual (Polaroid) slots were already listing-driven. One `GET .slots` per game with a table remains.
+
+**Joined library changes** (`saves/cloud/AutoSyncPolicy.kt`): `LIBRARY_CHANGED` goes to `settleLibrary`:
+`LIBRARY_SETTLE_MS = 5 000`, `LIBRARY_MAX_MS = 20 000` from the first uncovered change (`libraryFirstMs`, cleared in
+`now()`). Not in front: nothing is scheduled, the change stays owed and `RESUME` runs it. `CloudAuto.wantAll()` uses the
+same trigger, so it is delayed too. Launch checks and eject uploads do not wait.
+
+**Abandoned state.** `lookAt` considers it only for `Look.RUN` (a run or the eject upload), a decision of
+`SKIP_REMOTE_UNKNOWN`, a file that is not this device's own pending upload (`ownUpload`), and after the announcement was
+read and did not describe it (`Remote.Found.unannounced`; a failed read is "not known" and blocks).
+`StateDecide.replacesAbandoned` then needs all of:
+
+| Condition | Source |
+|---|---|
+| local state paired with the save here, and `sha != base` | `P` record, index |
+| server ETag is `sha256-<hex>`, and not the local sha | `CloudLayout.shaFromEtag` |
+| age `>= NO_DESCRIPTION_MS` (10 min) by server time; clock skew known and not skewed | `serverAge` |
+| remote size > 0, local not tiny next to it | `ShrinkGuard.stateShrinks` |
+
+The action becomes `PUSH` (the save hold and the other push checks still apply). `keepAbandoned`: read `.meta` once more
+(if it now describes the file, stop); `COPY` (no overwrite) to `StateLayout.kept(core, stem, sha)`, 412 meaning already
+kept; `stat` the copy and require the same size **and** the same sha in its ETag. Then the normal `If-Match` upload and
+sidecar. No sidecar is copied for the kept file. Log line: `<game>: the unfinished cloud state is kept as <name>`. No
+`DELETE`, no `MOVE`, no server change.
+
+**When it is listed instead.** A new, paired state waits, the file is old enough to count as `NO_DESCRIPTION`, and the
+ETag has no sha or the server age is unknown: the report says
+`<game>: the cloud state was never finished by its device; this device's state is not uploaded`. That text is neither
+quiet nor retrying in `SyncProblems.kt`, so it appears under Didn't Sync.
+
+**Known issues.** A state much smaller than the unfinished one does not replace it and is not listed under Didn't Sync;
+the game shows only under States Left Alone. A slow uploader whose sidecar arrives between our second `.meta` read and
+our upload makes our sidecar write fail its condition; the next run repairs it (`repairPending`). A cached listing can
+be up to 60 s old, so a change made in that window is seen by the next run.
+
+**Tests:** `StateDecideTest`, `CloudStatesTest`, `CloudStatesRunTest`, `AutoSyncPolicyTest`, `SyncProblemsTest`,
+`RealServerTest` (against the real `save_server.py`).

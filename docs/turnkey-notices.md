@@ -22,14 +22,14 @@ Strings copied from the code. `<Game>`, `<Device>`, `<n>` and similar stand for 
 | `Save state is for <core>` | `This device uses <core>` | state exists only for the other core |
 | `Downloading the save state` | | launch is fetching a state |
 | `Can't read the ROM folder for <SYSTEM>` | `Library > ROM Folder` | Server Library |
-| `No ROM folder yet` | `Library > ROM Folder` | Check Now, no folder and no Auto-sync system |
-| `Not enough space` | `<size> needed, <size> free` | Check Now, nothing fits |
+| `No ROM folder yet` | `Library > ROM Folder` | Sync Now, no folder and no Auto-sync system |
+| `Not enough space` | `<size> needed, <size> free` | Sync Now, nothing fits |
 | `Couldn't open Tailscale` | | ROM Sync page |
 
 ## Changed
 - `Resuming from the cloud state` is replaced by `Resuming from <Device>` / `<time>`.
-- A failed Check Now says `Server can't be reached` with the cause as line 2 (`No network connection`, `Tailscale isn't connected`, `The server isn't answering`, `Sign-in failed`, `The server sent an error`).
-- ROM Sync status line: `Last check failed <time ago>: <cause>`.
+- A failed Sync Now says `Server can't be reached` with the cause as line 2 (`No network connection`, `Tailscale isn't connected`, `The server isn't answering`, `Sign-in failed`, `The server sent an error`).
+- ROM Sync status line: `Last sync failed <time ago>: <cause>`.
 - BACK on any launch question gives the existing `Launch cancelled`.
 - Options note for Automatic: `Automatic: syncs when slot starts or comes back, and after an eject.` New: `On: slot asks Tailscale to connect when the server needs it.` / `Off: slot never starts Tailscale.`
 - `First sync pending: Sync Now shows its plan.` now shows in Manual only.
@@ -53,7 +53,7 @@ While the line is about ROMs it has `Pause` or `Resume`, and `Cancel`.
 ## NOW line
 Cloud Saves uses the lines above, or: `Not synced yet`, `Tailscale isn't connected`, `The server isn't answering`, `The server can't be reached`, `The last sync had errors: see Help`, `<n> waiting for you`, `Waiting for another device to send`, `Syncing again soon`, `Not sent yet: press Sync Now`, `The last sync did not finish`, `Everything is up to date`.
 
-ROM Sync uses its transfer lines, or: `Paused`, `Transfers are waiting`, `The last check failed`, `Some transfers failed: see Transfers`, `Not checked yet`, `Everything is up to date`.
+ROM Sync uses its transfer lines, or: `Paused`, `Transfers are waiting`, `The last sync failed`, `Some transfers failed: see Transfers`, `Not synced yet`, `ROM Sync is paused`, `Waiting for Wi-Fi`, `Waiting for the charger`, `Everything is up to date`.
 
 ## Pages
 

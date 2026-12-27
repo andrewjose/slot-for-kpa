@@ -10,7 +10,7 @@ import java.util.Locale
 
 /*
  * The pure half of ROM Sync's Android glue (turnkey sync F1, F2, T4): which folders may be used, what the planner is
- * given, what Check Now says and what the status icon may read. No Android types.
+ * given, what Sync Now says and what the status icon may read. No Android types.
  */
 
 /** [RomFolderBinding.bind]'s answer without the shelves whose folder can't be read now ([unreadable], shelf names). */
@@ -154,7 +154,7 @@ internal enum class RomFailCause(val text: String) {
     }
 }
 
-/** What an automatic pass or Check Now found (F2). */
+/** What an automatic pass or Sync Now found (F2). */
 internal class RomPassResult(
     val queued: Int,
     /** False when the server could not be reached and nothing was cached. */
@@ -187,7 +187,7 @@ internal class RomPassResult(
     }
 }
 
-/** What Check Now shows: the first case that applies. */
+/** What Sync Now shows: the first case that applies. */
 internal enum class RomCheckShows {
     UNREACHABLE, NO_FOLDER_PAGE, UNREADABLE_PAGE, NO_SPACE, ASK_FIRST_PUSH, NEEDS_YOU, NO_FOLDER_NOTICE, NOTHING, QUIET;
 

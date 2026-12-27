@@ -112,7 +112,21 @@ internal object ArtCatalogs {
 
     private fun dir(context: Context) = File(context.cacheDir, "slot-art-catalogs").apply { mkdirs() }
 
-    private fun download(url: String, accept: String, shouldContinue: () -> Boolean): ByteArray? = LabelNet.noting {
+    /** One catalog request, timed: CATALOG <key> code= ms= bytes= retry_after= (no URL). */
+    private fun download(url: String, accept: String, key: String, shouldContinue: () -> Boolean): ByteArray? {
+        val start = LabelTiming.clock()
+        var code = 0
+        var size = 0
+        try {
+            return request(url, accept, shouldContinue) { code = it }.also { size = it?.size ?: 0 }
+        } finally {
+            Log.i(LabelTiming.TAG, LabelTiming.catalog(key, code, LabelTiming.clock() - start, size,
+                LabelNet.peek() ?: 0L))
+        }
+    }
+
+    private fun request(url: String, accept: String, shouldContinue: () -> Boolean,
+                        answered: (Int) -> Unit): ByteArray? = LabelNet.noting {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 9_000
             readTimeout = 15_000
@@ -122,6 +136,7 @@ internal object ArtCatalogs {
         }
         try {
             val code = LabelNet.status(connection)
+            answered(code)
             if (code != 200) {
                 Log.w(TAG, "HTTP $code for ${url.takeLast(90)}")
                 return@noting null
@@ -156,25 +171,28 @@ internal object ArtCatalogs {
     }
 
     /** A cached file, refreshed when older than a week; the old copy offline. */
-    private fun fetched(context: Context, name: String, shouldContinue: () -> Boolean,
-                        get: () -> ByteArray?): ByteArray? {
-        val file = File(dir(context), name)
+    @Synchronized
+    internal fun fetched(dir: File, name: String, shouldContinue: () -> Boolean,
+                         elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+                         store: (File, ByteArray) -> Unit = ::save,
+                         get: () -> ByteArray?): ByteArray? {
+        val file = File(dir, name)
         val fresh = file.isFile && file.length() in 1..MAX_BYTES.toLong() &&
             System.currentTimeMillis() - file.lastModified() < FRESH_MS
         val mark = LabelNet.peek()
         if (!fresh && shouldContinue()) {
-            val now = android.os.SystemClock.elapsedRealtime()
+            val now = elapsedMs()
             val wait = (askAgainAt[name] ?: 0L) - now
             // An outage is asked again later, not for every cart: the wait grows as the carts' does.
             if (wait <= 0L) {
                 LabelNet.restore(null)
-                val bytes = try { get() } catch (error: Exception) {
+                val bytes = try { LabelTiming.time(LabelTiming.Kind.CATALOG) { get() } } catch (error: Exception) {
                     Log.w(TAG, "Catalog $name unavailable", error); null
                 }
                 val trouble = LabelNet.peek()
                 LabelNet.restore(mark)
                 if (bytes != null) {
-                    save(file, bytes)
+                    store(file, bytes)
                     askAgainAt.remove(name)
                     failures.remove(name)
                     outages.remove(name)
@@ -184,7 +202,7 @@ internal object ArtCatalogs {
                 if (shouldContinue()) {
                     val count = (failures[name] ?: 0) + 1
                     failures[name] = count
-                    askAgainAt[name] = android.os.SystemClock.elapsedRealtime() + LabelNet.delayMs(count, trouble ?: 0L)
+                    askAgainAt[name] = elapsedMs() + LabelNet.delayMs(count, trouble ?: 0L)
                     if (trouble != null) {
                         outages.add(name)
                         LabelNet.failed(trouble)
@@ -215,15 +233,23 @@ internal object ArtCatalogs {
     private fun isDat(bytes: ByteArray) =
         String(bytes, 0, minOf(12, bytes.size), Charsets.UTF_8) == "clrmamepro ("
 
+    /** A system's DAT as downloaded: the one copy every pass reads, and the one wait after a
+     *  failure. Null when it can't be had yet. */
+    @Synchronized
+    fun datBytes(context: Context, platform: String, shouldContinue: () -> Boolean): ByteArray? {
+        val path = dats[platform] ?: return null
+        return bundledDat({ context.assets.open(it) }, platform)
+            ?: fetched(dir(context), "$platform.dat", shouldContinue) {
+                download(DB + path.replace(" ", "%20"), "text/plain", "$platform.dat", shouldContinue)
+                    ?.takeIf(::isDat)
+            }
+    }
+
     /** A system's official names from its DAT; null when it can't be had yet. */
     @Synchronized
     fun dat(context: Context, platform: String, shouldContinue: () -> Boolean): List<ArtGuess.Known>? {
         parsed["dat:$platform"]?.let { return it }
-        val path = dats[platform] ?: return null
-        val bytes = bundledDat({ context.assets.open(it) }, platform)
-            ?: fetched(context, "$platform.dat", shouldContinue) {
-                download(DB + path.replace(" ", "%20"), "text/plain", shouldContinue)?.takeIf(::isDat)
-            } ?: return null
+        val bytes = datBytes(context, platform, shouldContinue) ?: return null
         val known = ArtGuess.parseDat(String(bytes, Charsets.UTF_8)).map { it.copy(tag = datTag(platform)) }
         if (known.isEmpty()) return null
         parsed["dat:$platform"] = known
@@ -251,15 +277,15 @@ internal object ArtCatalogs {
     fun boxArts(context: Context, platform: String, shouldContinue: () -> Boolean): List<ArtGuess.Known>? {
         parsed["box:$platform"]?.let { return it }
         val repo = thumbRepos[platform] ?: return null
-        val bytes = fetched(context, "$platform.boxarts.txt", shouldContinue) {
+        val bytes = fetched(dir(context), "$platform.boxarts.txt", shouldContinue) {
             val root = download("$THUMBS_API$repo/git/trees/master", "application/vnd.github+json",
-                shouldContinue) ?: return@fetched null
+                "$platform.boxarts", shouldContinue) ?: return@fetched null
             val tree = JSONObject(String(root, Charsets.UTF_8)).optJSONArray("tree") ?: return@fetched null
             val sha = (0 until tree.length()).map { tree.getJSONObject(it) }
                 .firstOrNull { it.optString("path") == "Named_Boxarts" }?.optString("sha")
                 ?: return@fetched null
             val list = download("$THUMBS_API$repo/git/trees/$sha", "application/vnd.github+json",
-                shouldContinue) ?: return@fetched null
+                "$platform.boxarts", shouldContinue) ?: return@fetched null
             val files: JSONArray = JSONObject(String(list, Charsets.UTF_8)).optJSONArray("tree")
                 ?: return@fetched null
             (0 until files.length()).map { files.getJSONObject(it).optString("path") }

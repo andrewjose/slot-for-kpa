@@ -100,7 +100,7 @@ class RomQueueTest {
         val c = q.add(item("a/3.x"))
         q.setState(a, RomQState.DONE)
         q.setState(b, RomQState.FAILED, "e")
-        assertEquals(1, q.clearUnfinished())
+        assertEquals(1, q.clearUnfinished().size)
         assertNull(q.get(c))
         assertEquals(2, q.clearFinished())
         assertEquals(0, q.snapshot().size)

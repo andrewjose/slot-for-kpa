@@ -153,7 +153,8 @@ class AutoSyncPolicyTest {
     @Test
     fun libraryChangeIsFull() {
         goodStart()
-        assertEquals(Next.Now(true), on(Trigger.LIBRARY_CHANGED))
+        assertEquals(Next.In(5_000), on(Trigger.LIBRARY_CHANGED))
+        assertEquals(Next.Now(true), on(Trigger.TIMER))
         assertEquals(Next.None, p.ended(Result.OK, true))
         assertEquals(Next.Now(false), on(Trigger.NETWORK))
     }
@@ -180,6 +181,71 @@ class AutoSyncPolicyTest {
         on(Trigger.LIBRARY_CHANGED)
         p.ended(Result.FAILED, true)
         assertEquals(Next.Now(true), on(Trigger.TIMER))
+    }
+
+    @Test
+    fun changesInARowAreOneFullRun() {
+        goodStart()
+        repeat(3) {
+            assertEquals(Next.In(5_000), on(Trigger.LIBRARY_CHANGED))
+            now += 700
+        }
+        now += 4_300
+        assertEquals(Next.Now(true), on(Trigger.TIMER))
+        assertEquals(Next.None, p.ended(Result.OK, true))
+        assertEquals(Next.None, on(Trigger.TIMER))
+        // The next one starts a wait of its own.
+        now += 60_000
+        assertEquals(Next.In(5_000), on(Trigger.LIBRARY_CHANGED))
+    }
+
+    @Test
+    fun changesThatGoOnWaitTwentySecondsAtMost() {
+        goodStart()
+        val start = now
+        var ran: Long? = null
+        var timer = Long.MAX_VALUE
+        for (second in 0..25) {
+            now = start + second * 1_000L
+            val next = if (now >= timer) on(Trigger.TIMER) else on(Trigger.LIBRARY_CHANGED)
+            if (next is Next.In) timer = now + next.ms
+            if (next is Next.Now && ran == null) {
+                assertEquals(Next.Now(true), next)
+                ran = now - start
+                break
+            }
+        }
+        assertEquals(20_000L, ran)
+        // A change every three seconds: the wait is cut short, not started anew.
+        p.ended(Result.OK, true)
+        for (i in 0..5) {
+            assertEquals(Next.In(5_000), on(Trigger.LIBRARY_CHANGED))
+            now += 3_000
+        }
+        assertEquals(Next.In(2_000), on(Trigger.LIBRARY_CHANGED))
+    }
+
+    @Test
+    fun aLibraryChangeInTheBackgroundRunsAtTheReturn() {
+        goodStart()
+        p.background()
+        assertEquals(Next.None, on(Trigger.LIBRARY_CHANGED))
+        now += 25_000
+        assertEquals(Next.None, on(Trigger.LIBRARY_CHANGED)) // also after the longest wait
+        assertEquals(Next.None, on(Trigger.TIMER))
+        assertEquals(Next.Now(true), on(Trigger.RESUME)) // inside the gap: the change is owed
+    }
+
+    @Test
+    fun aGameOrALostNetworkDuringTheWaitLosesNoChange() {
+        goodStart()
+        on(Trigger.LIBRARY_CHANGED)
+        assertEquals(Next.None, on(Trigger.TIMER, playing = true))
+        assertEquals(Next.Now(true), on(Trigger.GAME_ENDED))
+        p.ended(Result.OK, true)
+        on(Trigger.LIBRARY_CHANGED)
+        assertEquals(Next.None, on(Trigger.TIMER, net = false))
+        assertEquals(Next.Now(true), on(Trigger.NETWORK))
     }
 
     @Test
