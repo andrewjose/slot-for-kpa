@@ -376,6 +376,8 @@ internal class ManualStateSync(
     private val clockSkewed: () -> Boolean = { false },
     /** Server time minus device time (ms), null = unknown. */
     private val clockSkewMs: () -> Long? = { null },
+    /** Called before a slot file here is written or moved. */
+    private val changed: () -> Unit = {},
 ) {
     /** Set by [CloudStates] for the length of a pass, for its timing line. */
     @Volatile var timer: PassTimer? = null
@@ -465,6 +467,8 @@ internal class ManualStateSync(
         /** Gives the save hash in place of [saveSha], asked only when a state is uploaded. It sets
          *  [StateReport.gameStarted] when a launch is in the way: nothing is uploaded then. */
         saveLater: (() -> String?)? = null,
+        /** The slot files here when they are known to be none ([CloudStates.idleSlots]); null: the folder is read. */
+        here: SlotsHere? = null,
         stopped: () -> Boolean = { false },
     ): Boolean {
         if (!ManualLayout.syncable(game)) return true
@@ -474,7 +478,7 @@ internal class ManualStateSync(
         val save: () -> String? = if (later != null) ({ later.value }) else ({ saveSha })
         val run = Run(game, report, canPull, save, canPush, needs, outcome, stopped)
         val complete = try {
-            run.sync(listing)
+            run.sync(listing, here)
         } catch (e: Exception) {
             report.fail("${game.title}: manual save states: ${e.javaClass.simpleName}")
             false
@@ -530,8 +534,8 @@ internal class ManualStateSync(
             if (needs.none { it.kind == kind && it.sha == sha }) needs.add(StateNeed(game, kind, sha, detail))
         }
 
-        fun sync(listing: Listing): Boolean {
-            if (!hashLocals(game, report, needs, locals)) return false
+        fun sync(listing: Listing, here: SlotsHere?): Boolean {
+            if (!hashLocals(game, report, needs, locals, here)) return false
             index.noteDeleted(core, stem, locals.mapValues { it.value.sha })
             if (locals.isEmpty() && listing.manualOf(stem).isEmpty()) {
                 outcome.asks = emptyList()
@@ -729,7 +733,12 @@ internal class ManualStateSync(
 
         private fun move(m: SlotMove): Boolean {
             val done = try {
-                localIo.call { if (isPlaying() || stopped()) null else local.move(game, m) }
+                localIo.call {
+                    if (isPlaying() || stopped()) null else {
+                        changed()
+                        local.move(game, m)
+                    }
+                }
             } catch (e: Exception) {
                 report.fail("${game.title}: a manual save state could not be moved to its slot (${e.message ?: e.javaClass.simpleName})")
                 return false
@@ -772,7 +781,10 @@ internal class ManualStateSync(
                 }
                 val put = localIo.call {
                     if (isPlaying() || stopped()) null
-                    else local.replace(game, ManualSlotPick.SUFFIXES[p.slot], tmp, if (hasThumb) thumb else null, p.sha, p.replaces, { it == p.replaces && kept == true }, p.madeMs)
+                    else {
+                        changed()
+                        local.replace(game, ManualSlotPick.SUFFIXES[p.slot], tmp, if (hasThumb) thumb else null, p.sha, p.replaces, { it == p.replaces && kept == true }, p.madeMs)
+                    }
                 }
                 if (put != true) {
                     if (stopped()) return not("the server account changed")
@@ -885,9 +897,11 @@ internal class ManualStateSync(
      * Every slot file here with its hash, into [out]. False: a launch waits (nothing more is queued for the game loader,
      * ST3), or the folder could not be read (reported).
      */
-    private fun hashLocals(game: LibraryGame, report: StateReport, needs: MutableList<StateNeed>, out: MutableMap<Int, Local>): Boolean {
+    private fun hashLocals(
+        game: LibraryGame, report: StateReport, needs: MutableList<StateNeed>, out: MutableMap<Int, Local>, known: SlotsHere? = null,
+    ): Boolean {
         if (isPlaying()) return false
-        val here = try {
+        val here = known ?: try {
             localIo.call { if (isPlaying()) null else timed(PassTimer.Kind.SLOTS) { local.slots(game) } } ?: return false
         } catch (e: IOException) {
             report.fail("${game.title}: its manual save states could not be listed (${e.message ?: e.javaClass.simpleName})")
@@ -1158,7 +1172,10 @@ internal class ManualStateSync(
             val onServer = { s: String -> s.take(ManualLayout.HEX) in there }
             val into = if (slot == null) {
                 localIo.call {
-                    if (isPlaying()) null else local.install(game, tmp, if (hasThumb) thumb else null, meta.sha256, onServer, meta.madeMs)
+                    if (isPlaying()) null else {
+                        changed()
+                        local.install(game, tmp, if (hasThumb) thumb else null, meta.sha256, onServer, meta.madeMs)
+                    }
                 } ?: return null to if (isPlaying()) "a game is running" else "no free state slot (every slot holds a state that is not on the server yet)"
             } else {
                 val (all, why) = targets(game, there)
@@ -1168,7 +1185,10 @@ internal class ManualStateSync(
                 val suffix = target.first.suffix
                 val put = localIo.call {
                     if (isPlaying()) null
-                    else local.replace(game, suffix, tmp, if (hasThumb) thumb else null, meta.sha256, target.second, onServer, meta.madeMs)
+                    else {
+                        changed()
+                        local.replace(game, suffix, tmp, if (hasThumb) thumb else null, meta.sha256, target.second, onServer, meta.madeMs)
+                    }
                 }
                 if (put != true) return null to if (put == null) "a game is running" else "the slot changed; try again"
                 suffix

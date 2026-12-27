@@ -1,5 +1,7 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.FileSaveStore
+import fyi.slot.konkr.saves.FolderSurvey
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.NoSaveEvents
@@ -85,6 +87,9 @@ class RealServerTest {
     }
 
     private inner class Device(url: String, private val name: String, game: LibraryGame, clockAheadMs: Long = 0L) {
+        /** The look at the state folders; null: none. */
+        var survey: ((List<LibraryGame>) -> StatesSurvey?)? = null
+
         val dav = Counting(WebDavClient(url, "test", "secret"), ArrayList())
         val folder = MemorySaveStore(System.currentTimeMillis())
         private val locator = FakeLocator().apply {
@@ -102,6 +107,7 @@ class RealServerTest {
             dav, StateIndex(File(tmp.newFolder(), "states.tsv"), "acct"), local, LocalIo.DIRECT, tmp.newFolder(),
             { name }, "v", isPlaying = { false }, enabled = { true },
             clock = { System.currentTimeMillis() + clockAheadMs }, clockSkewMs = { 0L },
+            survey = { games -> survey?.invoke(games) },
         )
 
         fun syncSaves(): SyncReport {
@@ -140,6 +146,47 @@ class RealServerTest {
         assertEquals(3, r.recorded.size)
         assertEquals(listOf("LIST ${StateLayout.coreDir("mGBA")}"), a.dav.asked)
         assertEquals(before, disk())
+    }
+
+    /** test25: the same with the games' states settled from one listing of a real folder. */
+    @Test fun aFullRunWithTheStatesFolderListedOnceDoesTheSame() {
+        val root = tmp.newFolder("server")
+        val url = serve(root)
+        val games = (1..9).map { testGame("Game $it (é).gba", "mGBA") }
+        val a = Device(url, "Device A", games[0])
+        for (g in games.take(3)) {
+            a.local.saves["${g.core}/${g.saveStem}"] = "SAVE".toByteArray()
+            assertEquals(emptyList<String>(), a.eject(g, "STATE ${g.saveStem}").errors)
+        }
+        val here = tmp.newFolder("states")
+        File(here, "mGBA").mkdirs()
+        for (g in games.take(3)) {
+            val f = File(here, "mGBA/${StateLayout.fileName(g.saveStem)}")
+            f.writeBytes(a.local.states.getValue("${g.core}/${g.saveStem}"))
+            assertTrue(f.setLastModified(a.local.mtimes.getValue("${g.core}/${g.saveStem}")))
+        }
+        fun disk() = root.walk().filter { it.isFile && "_states" in it.path }.associate { it.relativeTo(root).path to it.readBytes().toList() }
+        a.fullStates(*games.toTypedArray()) // reads the sidecars, and records each state's time
+        for (g in games.take(3)) {
+            File(here, "mGBA/${StateLayout.fileName(g.saveStem)}").setLastModified(a.local.mtimes.getValue("${g.core}/${g.saveStem}"))
+        }
+        val before = disk()
+        var looks = 0
+        a.survey = { all ->
+            looks++
+            val folder = FolderSurvey.take(FileSaveStore(here), all.mapTo(HashSet()) { it.core }) { here.isDirectory }
+            ListedStates({ folder }, { "place" }, { false }, { false })
+        }
+        a.dav.asked.clear()
+        a.local.statCalls = 0
+        val r = a.fullStates(*games.toTypedArray())
+        assertEquals(emptyList<String>(), r.errors)
+        assertEquals(3, r.recorded.size)
+        assertEquals(1, looks)
+        assertEquals(listOf("LIST ${StateLayout.coreDir("mGBA")}"), a.dav.asked)
+        assertEquals(before, disk())
+        val log = said.toList()
+        assertTrue("$log", log.none { " DELETE " in it || " MOVE " in it })
     }
 
     @Test fun anUnfinishedStateIsKeptAndReplacedOnTheRealServer() {

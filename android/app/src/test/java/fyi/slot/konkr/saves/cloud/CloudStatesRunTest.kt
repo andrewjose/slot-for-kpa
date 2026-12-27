@@ -35,6 +35,29 @@ class CloudStatesRunTest {
         var lateNanos = 0L
         val lines = ArrayList<String>()
 
+        /** The look at the state folders; null: none, as before test25. */
+        var surveyor: ((List<LibraryGame>) -> StatesSurvey?)? = null
+        var surveys = 0
+
+        /** What a listing made now would show. */
+        fun look(games: List<LibraryGame>): StatesSurvey {
+            val stats = games.associateWith { local.statNow(it) }
+            val none = manual.slots.isEmpty() && !manual.unmounted
+            val place = manual.place
+            return object : StatesSurvey {
+                override fun eject(game: LibraryGame) = stats[game]?.let { Surveyed.File(it) } ?: Surveyed.Absent
+                override fun noSlotsAt(game: LibraryGame) = place.takeIf { none }
+            }
+        }
+
+        /** Counted from here on. */
+        fun recount() {
+            local.statCalls = 0
+            local.saveShaCalls = 0
+            manual.slotsCalls = 0
+            surveys = 0
+        }
+
         /** Jobs for the game loader, and those asked for while a launch waits. */
         var jobs = 0
         var jobsBehindALaunch = 0
@@ -57,7 +80,7 @@ class CloudStatesRunTest {
             states = CloudStates(
                 dav, index, local, io, File(home, "work"), { name }, "v", isPlaying = { playing }, enabled = { enabled }, clock = { now },
                 nanoClock = { System.nanoTime() + lateNanos }, clockSkewMs = { skewMs }, manualLocal = if (withManual) manual else null, saveHold = { hold() },
-                timing = { lines.add(it) },
+                timing = { lines.add(it) }, survey = { games -> surveyor?.let { surveys++; it(games) } },
             )
         }
 
@@ -145,6 +168,213 @@ class CloudStatesRunTest {
             // A download checks the save once more just before it is put in place.
             assertEquals(if (taken) 2 else 1, b.local.saveShaCalls)
         }
+    }
+
+    // -- one look at the state folders (test25) ----------------------------------------------------
+
+    private val idle = (1..20).map { game("I$it") }
+
+    /** Ten games with the same recorded state on both sides and ten with none, after a run that read every sidecar. */
+    private fun idleDevice(dav: StateFakeDav): Device {
+        val a = Device(dav, "A", withManual = true)
+        for (g in idle.take(10)) a.eject(g, "T-${g.saveStem}")
+        a.full(*idle.toTypedArray())
+        a.recount()
+        return a
+    }
+
+    private fun outcome(r: StateReport) =
+        listOf(r.pushed, r.pulled, r.recorded, r.skipped, r.needs, r.errors, r.seenGames, r.asked, r.waiting)
+
+    @Test fun idleGamesAreSettledFromOneLookWithNothingElseRead() {
+        val without = idleDevice(StateFakeDav())
+        val before = without.full(*idle.toTypedArray())
+        assertTrue(without.local.statCalls > 0)
+
+        val a = idleDevice(StateFakeDav())
+        a.surveyor = a::look
+        a.lines.clear()
+        val r = a.full(*idle.toTypedArray())
+        assertEquals(0, a.local.statCalls)
+        assertEquals(0, a.local.saveShaCalls)
+        assertEquals(0, a.manual.slotsCalls)
+        assertEquals(1, a.surveys)
+        assertEquals(outcome(before), outcome(r))
+        assertEquals(File(without.home, "index.tsv").readText(), File(a.home, "index.tsv").readText())
+        assertTrue(a.lines.single(), " quick_eject=20 quick_manual=20 " in a.lines.single())
+    }
+
+    /** One game of each kind, beside idle ones: what device B does must not depend on the survey. */
+    private fun mixed(survey: Boolean): List<Any> {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A", withManual = true)
+        val b = Device(dav, "B", withManual = true)
+        val kinds = listOf("New", "Push", "Pull", "Ask", "Pairing", "Tiny", "TooBig", "Nameless", "Same1", "Same2", "None1", "None2").map { game(it) }
+        val (new, push, pull, ask, pairing) = kinds
+        val tiny = kinds[5]
+        val tooBig = kinds[6]
+        val nameless = kinds[7]
+        val big = "B".repeat(200_000)
+        a.eject(push, "T0")
+        a.eject(pull, "T0")
+        a.eject(ask, "T0")
+        a.eject(pairing, "T0")
+        a.eject(tiny, big)
+        for (g in kinds.subList(8, 10)) a.eject(g, "T-${g.saveStem}")
+        for (g in kinds) b.local.saves["$core/${g.saveStem}"] = (if (g == pairing) "OTHER" else "SAVE").toByteArray()
+        b.full(*kinds.toTypedArray())
+        b.write(new, "NEW")
+        b.states.noteEject(new, true)
+        b.write(push, "T1")
+        b.states.noteEject(push, true)
+        a.eject(pull, "T1")
+        b.write(ask, "TB")
+        b.states.noteEject(ask, true)
+        a.eject(ask, "TA")
+        a.eject(tiny, "x")
+        dav.seed("$dir/TooBig.state.auto", "huge".toByteArray())
+        dav.seed("$dir/TooBig.state.auto.meta", StateMeta(sha("huge"), StateLimits.MAX_STATE_BYTES + 1, dav.files["$dir/TooBig.state.auto"]!!.etag,
+            1L, "A", "v", core, sha("SAVE")).format().toByteArray())
+        dav.seed("$dir/Nameless.state.auto", "who".toByteArray())
+        b.recount()
+        if (survey) b.surveyor = b::look
+        dav.requests.clear()
+        val results = ArrayList<Any>()
+        repeat(2) { results.add(outcome(b.full(*kinds.toTypedArray()))) }
+        if (survey) assertTrue(b.surveys >= 2)
+        return results + listOf(
+            dav.requests.toList(),
+            dav.files.mapValues { String(it.value.bytes) },
+            b.local.states.mapValues { String(it.value) },
+            File(b.home, "index.tsv").readText(),
+        )
+    }
+
+    @Test fun withAndWithoutTheSurveyTheSameIsDone() {
+        val without = mixed(false)
+        val with = mixed(true)
+        for ((i, part) in without.withIndex()) assertEquals("part $i", part, with[i])
+    }
+
+    @Test fun aSurveyThatMissesAStateDoesNotHaveItReplaced() {
+        val dav = StateFakeDav()
+        val a = idleDevice(dav)
+        val g = idle[0]
+        a.local.states["$core/I1"] = "MINE".toByteArray()
+        a.surveyor = { games ->
+            val real = a.look(games)
+            object : StatesSurvey by real {
+                override fun eject(game: LibraryGame) = if (game == g) Surveyed.Absent else real.eject(game)
+            }
+        }
+        val r = a.full(*idle.toTypedArray())
+        assertEquals(1, a.local.statCalls)
+        assertEquals("MINE", String(a.local.states["$core/I1"]!!))
+        assertEquals("T-I1", dav.text("$dir/I1.state.auto"))
+        assertTrue(r.pulled.isEmpty() && r.pushed.isEmpty())
+    }
+
+    @Test fun aSurveyNeverNotesADeletion() {
+        val a = Device(StateFakeDav(), "A", withManual = true)
+        a.manual.put(".state", bytes("1"), 1_000)
+        val games = idle.take(8).toTypedArray()
+        a.full(*games)
+        assertTrue(games.all { a.index.slotBases(core, it.saveStem).isNotEmpty() })
+        a.recount()
+        val place = a.manual.place
+        a.surveyor = { games2 ->
+            val real = a.look(games2)
+            object : StatesSurvey by real {
+                override fun noSlotsAt(game: LibraryGame) = place
+            }
+        }
+        a.manual.unmounted = true
+        val r = a.full(*games)
+        assertEquals(8, a.manual.slotsCalls)
+        assertEquals(8, r.errors.size)
+        assertTrue(games.all { a.index.deletedManual(core, it.saveStem).isEmpty() })
+    }
+
+    /** A state that changed here and goes with the save, with nothing saying so. */
+    private fun Device.changeQuietly(g: LibraryGame, state: String) {
+        write(g, state, at = now + 10)
+        index.setPair(core, g.saveStem, StateIndex.Pair(sha(state), StatePairing.saveSha(core) { if (it == "srm") "SAVE".toByteArray() else null }!!, now))
+    }
+
+    @Test fun anOldViewSendsNothingAndTheNextRunSeesTheChange() {
+        val dav = StateFakeDav()
+        val a = idleDevice(dav)
+        val old = a.look(idle)
+        a.changeQuietly(idle[0], "T2")
+        a.surveyor = { old }
+        assertTrue(a.full(*idle.toTypedArray()).pushed.isEmpty())
+        a.surveyor = a::look
+        assertEquals(listOf("I1"), a.full(*idle.toTypedArray()).pushed)
+
+        // With an eject in between, the old view is not used.
+        var view: StatesSurvey? = a.look(idle)
+        a.surveyor = { games ->
+            view?.also {
+                view = null
+                a.write(idle[1], "T3", at = a.now + 20)
+                a.states.noteEject(idle[1], true)
+            } ?: a.look(games)
+        }
+        assertEquals(listOf("I2"), a.full(*idle.toTypedArray()).pushed)
+    }
+
+    @Test fun afterFourLooksThatWentStaleEveryFileIsRead() {
+        val a = idleDevice(StateFakeDav())
+        a.surveyor = { games ->
+            val view = a.look(games)
+            a.states.forget("no", "one") // something here changed while it was taken
+            view
+        }
+        a.full(*idle.toTypedArray())
+        assertEquals(StateLimits.SURVEY_TAKES, a.surveys)
+        assertEquals(20 - StateLimits.SURVEY_TAKES, a.local.statCalls)
+    }
+
+    @Test fun aLookOlderThanHalfAMinuteIsTakenAgain() {
+        val a = idleDevice(StateFakeDav())
+        a.surveyor = { games ->
+            if (a.surveys == 1) a.lateNanos += 31_000_000_000L
+            a.look(games)
+        }
+        a.full(*idle.toTypedArray())
+        assertEquals(2, a.surveys)
+        assertEquals(0, a.local.statCalls)
+    }
+
+    @Test fun aLaunchAfterTheLookQueuesNothing() {
+        val a = idleDevice(StateFakeDav())
+        a.surveyor = { games -> a.look(games).also { a.playing = true } }
+        a.jobsBehindALaunch = 0
+        val r = a.full(*idle.toTypedArray())
+        assertTrue(r.gameStarted)
+        assertEquals(0, a.jobsBehindALaunch)
+    }
+
+    @Test fun afterADownloadTheOtherGamesAreSettledFromANewLook() {
+        val dav = StateFakeDav()
+        val a = idleDevice(dav)
+        val b = Device(dav, "B")
+        b.local.saves["$core/I1"] = "SAVE".toByteArray()
+        b.full(idle[0])
+        dav.now = 90_000
+        assertEquals(listOf("I1"), b.eject(idle[0], "T-NEW").pushed)
+        a.surveyor = a::look
+        a.lines.clear()
+        assertEquals(listOf("I1"), a.full(*idle.toTypedArray()).pulled)
+        assertEquals(2, a.surveys)
+        assertTrue(a.lines.single(), " quick_eject=19 " in a.lines.single())
+    }
+
+    @Test fun fewGamesGetNoLook() {
+        val a = idleDevice(StateFakeDav())
+        a.surveyor = a::look
+        a.full(*idle.take(7).toTypedArray())
+        assertEquals(0, a.surveys)
     }
 
     // -- ST3 -------------------------------------------------------------------------------------

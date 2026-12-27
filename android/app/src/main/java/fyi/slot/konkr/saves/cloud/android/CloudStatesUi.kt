@@ -116,6 +116,9 @@ internal class AndroidLocalStates(
 
     private fun id(game: LibraryGame) = "${PrivateId.of(game.core, game.saveStem)}.${RetroArchStorage.coreLower(game.core)}"
 
+    /** A replacement of this game's state that was cut off and is not ended yet. */
+    fun replaceOpen(game: LibraryGame): Boolean = replacing.isOpen(id(game))
+
     fun cloudMarker(game: LibraryGame) = File(files, "Saves/${id(game)}.cloud-state.once")
 
     fun resumeFailedMarker(game: LibraryGame) = File(files, "Saves/${id(game)}.resume-failed.once")
@@ -659,6 +662,7 @@ internal class CloudStatesUi(
             deviceTag = { deviceTag },
             saveSynced = { g -> sync.saveSynced(g) },
             timing = { Log.i(SyncTiming.TAG, it) },
+            survey = { games -> AndroidStatesSurvey(local, localManual).take(games) },
         )
         engine = dav to states
         return states

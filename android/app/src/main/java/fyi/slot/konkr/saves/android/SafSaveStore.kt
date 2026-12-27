@@ -71,6 +71,12 @@ internal class SafSaveStore(
     private val authority: String? = root.authority
     private val rootId: String = RetroArchStorage.rootId(root)
 
+    /**
+     * The provider's folder listing is known to be complete: ExternalStorageProvider on the internal volume or an SD
+     * card, and no other.
+     */
+    val listsWhole: Boolean get() = SafIds.directId(authority, rootId, "") != null
+
     private class Doc(
         val id: String,
         val uri: Uri,

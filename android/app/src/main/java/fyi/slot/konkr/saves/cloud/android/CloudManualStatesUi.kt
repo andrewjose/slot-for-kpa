@@ -156,13 +156,15 @@ internal class AndroidLocalManualStates(
 
     // -- round B ------------------------------------------------------------------------------------
 
-    private fun place(game: LibraryGame): String =
+    fun place(game: LibraryGame): String =
         sha256Hex((safStore(game)?.identity ?: "private").toByteArray(Charsets.UTF_8)).take(16)
 
     /** One journal per game and folder: what was cut off in one folder is put right in that one only. */
-    private fun mover(game: LibraryGame): SlotMover {
+    private fun mover(game: LibraryGame): SlotMover = SlotMover(Files(game), changeDir(game))
+
+    private fun changeDir(game: LibraryGame): File {
         val id = sha256Hex("${game.core}\t${game.saveStem}".toByteArray(Charsets.UTF_8)).take(24)
-        return SlotMover(Files(game), File(context.filesDir, "SaveCloud/states/slot-changes/$id-${place(game)}"))
+        return File(context.filesDir, "SaveCloud/states/slot-changes/$id-${place(game)}")
     }
 
     private inner class Files(private val game: LibraryGame) : SlotFiles {
@@ -214,13 +216,36 @@ internal class AndroidLocalManualStates(
     private fun requireFolder(game: LibraryGame) {
         val saf = safStore(game) ?: return
         val there = try {
-            val uri = saf.documentUri("")
-            uri != null && context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
+            queryRoot(saf)
         } catch (e: Exception) {
             throw IOException("the states folder can't be opened", e)
         }
         if (!there) throw IOException("the states folder can't be opened")
     }
+
+    private fun queryRoot(saf: SafSaveStore): Boolean {
+        val uri = saf.documentUri("") ?: return false
+        return context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
+    }
+
+    // -- for the survey of the folders ([AndroidStatesSurvey]) ---------------------------------------
+
+    /** [requireFolder]'s question for a survey: false also when it can't be asked. */
+    fun rootThere(store: SafSaveStore): Boolean = try {
+        queryRoot(store)
+    } catch (e: Exception) {
+        false
+    }
+
+    /** The states folder of [game] for a survey; null: none, private storage, or it can't be opened. */
+    fun surveyStore(game: LibraryGame): SafSaveStore? = try {
+        safStore(game)
+    } catch (e: Exception) {
+        null
+    }
+
+    /** A slot change of [game] in this folder that was cut off and is not put right yet. */
+    fun changeOpen(game: LibraryGame): Boolean = changeDir(game).exists()
 
     override fun slots(game: LibraryGame): SlotsHere {
         requireFolder(game)

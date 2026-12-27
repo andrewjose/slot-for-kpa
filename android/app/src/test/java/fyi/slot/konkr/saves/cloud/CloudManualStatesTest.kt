@@ -28,6 +28,7 @@ internal class FakeManual : LocalSlotStates {
     var usableCheck: (ByteArray) -> Boolean = { true }
     var place = "folder"
     var unmounted = false
+    var slotsCalls = 0
 
     /** Slots that exist but cannot be read. */
     val unreadable = HashSet<String>()
@@ -124,6 +125,7 @@ internal class FakeManual : LocalSlotStates {
     }
 
     override fun slots(game: LibraryGame): SlotsHere {
+        slotsCalls++
         if (unmounted) throw IOException("no card")
         mover.recover()
         return SlotsHere(place, list(game).map { s ->
