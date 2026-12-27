@@ -34,6 +34,9 @@ class RealServerTest {
 
     private var process: Process? = null
 
+    /** What the server printed since it started: every request it answered. */
+    private var said = LinkedBlockingQueue<String>()
+
     @After fun stop() {
         process?.destroy()
         process?.waitFor(5, TimeUnit.SECONDS)
@@ -61,6 +64,7 @@ class RealServerTest {
         need("python3 not available", started != null)
         process = started
         val lines = LinkedBlockingQueue<String>()
+        said = lines
         // Read to the end, so a full pipe never stops the server.
         thread(isDaemon = true) { started!!.inputStream.bufferedReader().forEachLine { lines.put(it) } }
         val address = Regex("""on (http://127\.0\.0\.1:\d+/)""")
@@ -80,7 +84,7 @@ class RealServerTest {
         override fun get(path: String, maxBytes: Int) = inner.get(path, maxBytes).also { asked.add("GET $path") }
     }
 
-    private inner class Device(url: String, private val name: String, game: LibraryGame) {
+    private inner class Device(url: String, private val name: String, game: LibraryGame, clockAheadMs: Long = 0L) {
         val dav = Counting(WebDavClient(url, "test", "secret"), ArrayList())
         val folder = MemorySaveStore(System.currentTimeMillis())
         private val locator = FakeLocator().apply {
@@ -96,7 +100,8 @@ class RealServerTest {
         )
         private val states = CloudStates(
             dav, StateIndex(File(tmp.newFolder(), "states.tsv"), "acct"), local, LocalIo.DIRECT, tmp.newFolder(),
-            { name }, "v", isPlaying = { false }, enabled = { true }, clockSkewMs = { 0L },
+            { name }, "v", isPlaying = { false }, enabled = { true },
+            clock = { System.currentTimeMillis() + clockAheadMs }, clockSkewMs = { 0L },
         )
 
         fun syncSaves(): SyncReport {
@@ -135,6 +140,35 @@ class RealServerTest {
         assertEquals(3, r.recorded.size)
         assertEquals(listOf("LIST ${StateLayout.coreDir("mGBA")}"), a.dav.asked)
         assertEquals(before, disk())
+    }
+
+    @Test fun anUnfinishedStateIsKeptAndReplacedOnTheRealServer() {
+        val root = tmp.newFolder("server")
+        val url = serve(root)
+        val game = testGame("Zelda [é].gba", "mGBA")
+        val path = StateLayout.file(game.core, game.saveStem)
+        fun onServer(rel: String) = File(root, rel).takeIf { it.isFile }?.readText()
+        // Device A: the state, and never its sidecar.
+        val a = WebDavClient(url, "test", "secret")
+        a.mkdirs(StateLayout.coreDir(game.core))
+        assertTrue(a.put(path, "STATE-A".toByteArray(), PutCondition.CreateOnly) is DavOk)
+        val kept = StateLayout.kept(game.core, game.saveStem, sha256Hex("STATE-A".toByteArray()))
+        // Device B now: too early. Eleven minutes later: replaced.
+        for ((ahead, state) in listOf(0L to "STATE-B0", 11 * 60_000L to "STATE-B")) {
+            val b = Device(url, "Device B", game, clockAheadMs = ahead)
+            b.local.saves["${game.core}/${game.saveStem}"] = "SAVE".toByteArray()
+            val r = b.eject(game, state)
+            assertEquals(emptyList<String>(), r.errors)
+            assertEquals(if (ahead == 0L) emptyList() else listOf(game.title), r.pushed)
+            assertEquals(if (ahead == 0L) "STATE-A" else state, onServer(path))
+            assertEquals(if (ahead == 0L) null else "STATE-A", onServer(kept))
+        }
+        val meta = StateMeta.parse(onServer(StateLayout.meta(game.core, game.saveStem))!!.toByteArray())!!
+        assertEquals(sha256Hex("STATE-B".toByteArray()), meta.sha256)
+        assertEquals("STATE-B".length.toLong(), meta.size)
+        val log = said.toList()
+        assertTrue("$log", log.any { " COPY " in it } && log.any { " PUT " in it })
+        assertTrue("$log", log.none { " DELETE " in it || " MOVE " in it })
     }
 
     @Test fun savesAndStatesGoUpAndComeDownThroughTheRealServer() {

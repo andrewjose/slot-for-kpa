@@ -33,11 +33,19 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
     var failMetaPut = false
     /** Called at the start of every PUT (a test makes another device write first). */
     var beforePut: ((String) -> Unit)? = null
+    /** ETags that name the content, like the save server's; false: opaque ones. */
+    var shaEtags = false
+    /** The ETag of what a COPY makes, when it is not that of its content. */
+    var copyEtag: String? = null
+    /** Called before a request is answered. */
+    var beforeRequest: ((String) -> Unit)? = null
     /** Called after a folder was listed: what happens on the server while a run works with that listing. */
     var afterList: (() -> Unit)? = null
     val timeouts = ArrayList<DavTimeouts>()
     /** What the server really stores for a PUT (a broken server): identity by default. */
     var mangle: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
+
+    private fun etagOf(bytes: ByteArray) = if (shaEtags) "\"sha256-${sha256Hex(bytes)}\"" else "\"e${++counter}\""
 
     fun seed(path: String, bytes: ByteArray) {
         var p = path.substringBeforeLast('/', "")
@@ -45,11 +53,12 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
             dirs.add(p)
             p = p.substringBeforeLast('/', "")
         }
-        files[path] = Node(bytes, "\"e${++counter}\"", now)
+        files[path] = Node(bytes, etagOf(bytes), now)
     }
 
     private fun log(s: String): DavFailure? {
         requests.add(s)
+        beforeRequest?.invoke(s)
         return if (down) DavFailure.Network("down") else null
     }
 
@@ -92,7 +101,7 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
             PutCondition.CreateOnly -> if (old != null) return DavFailure.PreconditionFailed(path)
             is PutCondition.IfMatch -> if (old == null || old.etag != condition.etag) return DavFailure.PreconditionFailed(path)
         }
-        val node = Node(mangle(path, bytes.copyOf()), "\"e${++counter}\"", now)
+        val node = mangle(path, bytes.copyOf()).let { Node(it, etagOf(it), now) }
         files[path] = node
         return DavOk(DavPutResult(if (etagOnPut) node.etag else null, old == null))
     }
@@ -117,7 +126,7 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
         val n = files[from] ?: return DavFailure.NotFound(from)
         if (to.substringBeforeLast('/') !in dirs) return DavFailure.Conflict(to)
         if (files.containsKey(to)) return DavFailure.PreconditionFailed(to)
-        files[to] = Node(n.bytes.copyOf(), "\"e${++counter}\"", now)
+        files[to] = Node(n.bytes.copyOf(), copyEtag ?: etagOf(n.bytes), now)
         return DavOk(Unit)
     }
 
@@ -200,6 +209,7 @@ class CloudStatesTest {
     private var firstSync = false
     private var paused = false
     private var skewed = false
+    private var skewMs: Long? = null
     private var hold: String? = null
     private var holdAction: (() -> Unit)? = null
 
@@ -209,7 +219,7 @@ class CloudStatesTest {
         val index = StateIndex(File(dir, "states.tsv"), "acct")
         val states = CloudStates(dav, index, local, LocalIo.DIRECT, File(dir, "work"), { device }, "3.0.18",
             isPlaying = { playing }, enabled = { enabled }, manualMode = { manual }, savesFirstSync = { firstSync },
-            clock = { now }, isPaused = { _, _ -> paused }, clockSkewed = { skewed }, saveHold = { holdAction?.invoke(); hold })
+            clock = { now }, isPaused = { _, _ -> paused }, clockSkewed = { skewed }, clockSkewMs = { skewMs }, saveHold = { holdAction?.invoke(); hold })
         return Rig(dav, local, states, index, dir)
     }
 
@@ -1253,6 +1263,332 @@ class CloudStatesTest {
         assertEquals(false, idx.setQuestion("mGBA", "Zelda", q))
         assertNull(idx.setQuestion("mGBA", "Zelda", q.copy(remoteSha = "r2", remoteDevice = "bad\tname")))
         assertNull(idx.question("mGBA", "Zelda"))
+    }
+
+    // -- a cloud state its device never described --------------------------------------------------
+
+    private val tenMinutes = 10 * 60_000L
+    private val shaX = sha256Hex("CLOUD-X".toByteArray())
+    private val shaB = sha256Hex("STATE-B".toByteArray())
+    private val keptX = StateLayout.kept("mGBA", "Zelda", shaX)
+
+    /** Another device uploaded CLOUD-X and never its sidecar; this one ([age] later) has a new state. */
+    private fun abandoned(age: Long = tenMinutes, etags: Boolean = true): Rig {
+        val dav = StateFakeDav(now = 10_000_000L).apply { shaEtags = etags }
+        skewMs = 0L
+        dav.seed(statePath, "CLOUD-X".toByteArray())
+        val r = rig(dav, "B", now = dav.now + age)
+        r.local.states["mGBA/Zelda"] = "STATE-B".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        return r
+    }
+
+    /** Nothing was replaced: no copy, no upload of a state, and both sides as they were. */
+    private fun assertLeftAlone(what: String, r: Rig, mine: String = "STATE-B") {
+        assertTrue("$what ${r.dav.requests}", r.dav.requests.none { it.startsWith("COPY") || it.startsWith("PUT $statePath ") })
+        assertEquals(what, "CLOUD-X", r.dav.text(statePath))
+        assertEquals(what, mine, String(r.local.states["mGBA/Zelda"]!!))
+    }
+
+    @Test
+    fun anAbandonedCloudStateIsKeptAndThenReplaced() {
+        val r = abandoned()
+        val rep = r.states.eject(game, true)
+        assertEquals(listOf("Zelda"), rep.pushed)
+        assertTrue("${rep.errors} ${rep.skipped}", rep.errors.isEmpty() && rep.skipped.isEmpty())
+        assertEquals("CLOUD-X", r.dav.text(keptX))
+        assertFalse(r.dav.files.containsKey("$keptX.meta"))
+        assertEquals("STATE-B", r.dav.text(statePath))
+        val meta = StateMeta.parse(r.dav.files[metaPath]!!.bytes)!!
+        assertEquals(shaB, meta.sha256)
+        assertEquals(sha256Hex("SAVE".toByteArray()), meta.save)
+        assertEquals(shaB, r.index.base("mGBA", "Zelda")!!.sha)
+        assertNull(r.index.pending("mGBA", "Zelda"))
+        val q = r.dav.requests
+        val steps = listOf(
+            "STAT $statePath", "GET $metaPath", "GET $statePath.next", "GET $metaPath", "COPY $statePath $keptX", "STAT $keptX",
+            "PUT $statePath IfMatch(etag=\"sha256-$shaX\")", "STAT $statePath", "PUT $metaPath CreateOnly", "GET $metaPath",
+        )
+        assertEquals(steps.map { it.substringBefore(" Create") }, q.take(steps.size).map { it.substringBefore(" Create").substringBefore(" fyi.") })
+        assertTrue(q.none { it.startsWith("DELETE") || it.startsWith("MOVE") })
+    }
+
+    @Test
+    fun anAbandonedStateIsReplacedByALaterRunTooAndUnderAStaleSidecar() {
+        val r = abandoned()
+        // The sidecar there is about the state before it.
+        r.dav.seed(metaPath, StateMeta("a".repeat(64), 7, "\"sha256-${"a".repeat(64)}\"", 1, "A", "v", "mGBA", "none").format().toByteArray())
+        val old = r.dav.files[metaPath]!!.etag
+        r.states.noteEject(game, true)
+        assertEquals(listOf("Zelda"), r.states.syncAll(library, automatic = true).pushed)
+        assertTrue(r.dav.requests.contains("PUT $metaPath IfMatch(etag=$old)"))
+        assertEquals(shaB, StateMeta.parse(r.dav.files[metaPath]!!.bytes)!!.sha256)
+        assertEquals("CLOUD-X", r.dav.text(keptX))
+    }
+
+    @Test
+    fun condition1OnlyANormalRunReplacesIt() {
+        val r = abandoned()
+        r.states.noteEject(game, true)
+        r.states.pushSnapshot(game)
+        assertLeftAlone("asleep", r)
+        r.states.prefetch(game)
+        assertLeftAlone("prefetch", r)
+        r.states.checkLaunch(game, true, 0L)
+        assertLeftAlone("launch", r)
+        r.states.pullFor(listOf(game))
+        assertLeftAlone("pull for a downloaded game", r)
+        val empty = abandoned()
+        empty.local.states.clear()
+        empty.states.pullFor(listOf(game))
+        assertTrue(empty.dav.requests.none { it.startsWith("COPY") || it.startsWith("PUT") })
+    }
+
+    @Test
+    fun condition2TheServerMustNameTheContent() {
+        val r = abandoned(etags = false)
+        val rep = r.states.eject(game, true)
+        assertLeftAlone("no sha", r)
+        assertEquals(listOf("Zelda: the cloud state was never finished by its device; this device's state is not uploaded"), rep.skipped)
+        assertTrue("Zelda" in rep.seenGames)
+        assertTrue(r.index.isUnsent("mGBA", "Zelda")) // still owed
+    }
+
+    @Test
+    fun condition2NotThisDevicesOwnUpload() {
+        val r = abandoned()
+        r.states.noteEject(game, true)
+        r.index.setPending("mGBA", "Zelda", StateIndex.Pending(shaX, 7, 1, sha256Hex("SAVE".toByteArray()), ""))
+        r.dav.failMetaPut = true // the repair can't finish now
+        r.states.syncAll(library, automatic = true)
+        assertLeftAlone("own upload", r)
+        assertEquals(shaX, r.index.pending("mGBA", "Zelda")!!.sha)
+        // An upload of this device that never arrived says nothing about the file that is there.
+        val s = abandoned()
+        s.states.noteEject(game, true)
+        s.index.setPending("mGBA", "Zelda", StateIndex.Pending(shaB, 7, 1, sha256Hex("SAVE".toByteArray()), s.dav.files[statePath]!!.etag))
+        assertEquals(listOf("Zelda"), s.states.syncAll(library, automatic = true).pushed)
+        assertEquals("CLOUD-X", s.dav.text(keptX))
+    }
+
+    @Test
+    fun condition2NoAnnouncementDescribesItAndThatIsKnown() {
+        val r = abandoned()
+        r.dav.seed("$statePath.next", StateMeta(shaX, 7, StateMeta.NO_ETAG, 1, "A", "v", "mGBA", sha256Hex("SAVE".toByteArray())).format().toByteArray())
+        assertEquals(listOf("Zelda"), r.states.eject(game, true).asked) // described now: the player chooses
+        assertLeftAlone("announced", r)
+        // The announcement can't be read: not known.
+        val s = abandoned()
+        val offline = object : WebDavApi by s.dav {
+            override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
+            override fun get(path: String, maxBytes: Int) = if (path.endsWith(".next")) DavFailure.Network("cut") else s.dav.get(path, maxBytes)
+        }
+        val states = CloudStates(offline, s.index, s.local, LocalIo.DIRECT, File(s.dir, "work"), { "B" }, "v", { false }, { true },
+            clock = { s.dav.now + tenMinutes }, clockSkewMs = { 0L })
+        states.eject(game, true)
+        assertLeftAlone("announcement unreadable", s)
+        // One about another state is none about this one.
+        val t = abandoned()
+        t.dav.seed("$statePath.next", StateMeta("c".repeat(64), 7, StateMeta.NO_ETAG, 1, "A", "v", "mGBA", "none").format().toByteArray())
+        assertEquals(listOf("Zelda"), t.states.eject(game, true).pushed)
+    }
+
+    @Test
+    fun condition3TenMinutesByTheServersClock() {
+        val r = abandoned(age = tenMinutes - 1)
+        val rep = r.states.eject(game, true)
+        assertLeftAlone("too new", r)
+        assertEquals(listOf("Zelda: the cloud state is being written or has no description"), rep.skipped)
+        // This device's clock is behind or ahead: the measured difference counts.
+        val behind = abandoned(age = -30_000L)
+        skewMs = tenMinutes + 30_000L
+        assertEquals(listOf("Zelda"), behind.states.eject(game, true).pushed)
+        val ahead = abandoned(age = tenMinutes + 60_000L)
+        skewMs = -60_001L
+        ahead.states.eject(game, true)
+        assertLeftAlone("a clock that is ahead", ahead)
+        // Not known, or marked as wrong: not old.
+        val unknown = abandoned(age = 100 * tenMinutes)
+        skewMs = null
+        val said = unknown.states.eject(game, true)
+        assertLeftAlone("skew not known", unknown)
+        assertEquals(listOf("Zelda: the cloud state was never finished by its device; this device's state is not uploaded"), said.skipped)
+        val wrong = abandoned(age = 100 * tenMinutes)
+        skewed = true
+        wrong.states.eject(game, true)
+        assertLeftAlone("clock marked as off", wrong)
+        skewed = false
+        val noTime = StateFakeDav(now = 0L).apply { shaEtags = true; seed(statePath, "CLOUD-X".toByteArray()) }
+        val s = rig(noTime, "B", now = 100 * tenMinutes)
+        skewMs = 0L
+        s.local.states["mGBA/Zelda"] = "STATE-B".toByteArray()
+        s.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        s.states.eject(game, true)
+        assertLeftAlone("the server gave no time", s)
+    }
+
+    @Test
+    fun condition4OnlyANewStateThatGoesWithTheSaveHere() {
+        val unpaired = abandoned()
+        unpaired.states.syncAll(library, automatic = true) // no eject noted it
+        assertLeftAlone("not known which save", unpaired)
+        val moved = abandoned()
+        moved.states.noteEject(game, true)
+        moved.local.saves["mGBA/Zelda"] = "NEWER SAVE".toByteArray() // the other device's save arrived
+        moved.states.syncAll(library, automatic = true)
+        assertLeftAlone("another save", moved)
+        val unreadable = abandoned()
+        unreadable.states.noteEject(game, true)
+        unreadable.local.unreadable.add("mGBA/Zelda.srm")
+        unreadable.states.syncAll(library, automatic = true)
+        assertLeftAlone("save unreadable", unreadable)
+        val nothingNew = abandoned()
+        nothingNew.states.noteEject(game, true)
+        nothingNew.index.setBase("mGBA", "Zelda", StateIndex.Base(shaB, "\"sha256-$shaB\""))
+        val rep = nothingNew.states.syncAll(library, automatic = true)
+        assertLeftAlone("nothing new", nothingNew)
+        assertEquals(listOf("Zelda: the cloud state is being written or has no description"), rep.skipped)
+        val none = abandoned()
+        none.local.states.clear()
+        none.states.syncAll(library, automatic = true)
+        assertTrue(none.dav.requests.none { it.startsWith("COPY") || it.startsWith("PUT") })
+    }
+
+    @Test
+    fun condition5NotTinyAndTheSaveIsClean() {
+        val r = abandoned()
+        val big = "X".repeat(5_000).toByteArray()
+        r.dav.seed(statePath, big)
+        r.states.eject(game, true)
+        assertTrue(r.dav.requests.none { it.startsWith("COPY") || it.startsWith("PUT") })
+        assertArrayEquals(big, r.dav.files[statePath]!!.bytes)
+        val h = abandoned()
+        hold = "its save needs your choice first"
+        assertTrue(h.states.eject(game, true).skipped.single().contains("state not uploaded: its save needs"))
+        assertLeftAlone("held", h)
+        assertTrue(h.index.isUnsent("mGBA", "Zelda"))
+        hold = null
+        // The save changes while the state waits for it.
+        val s = abandoned()
+        holdAction = { s.local.saves["mGBA/Zelda"] = "PULLED".toByteArray() }
+        s.states.eject(game, true)
+        assertLeftAlone("save changed", s)
+        holdAction = null
+    }
+
+    @Test
+    fun aKeptCopyThatIsNotProvenStopsTheUpload() {
+        for ((what, etag) in listOf("no sha" to "\"e7\"", "another sha" to "\"sha256-${"b".repeat(64)}\"")) {
+            val r = abandoned()
+            r.dav.copyEtag = etag
+            val rep = r.states.eject(game, true)
+            assertEquals(what, 1, rep.errors.size)
+            assertTrue(what, r.dav.requests.any { it.startsWith("COPY") } && r.dav.requests.none { it.startsWith("PUT") })
+            assertEquals(what, "CLOUD-X", r.dav.text(statePath))
+            assertTrue(what, r.index.isUnsent("mGBA", "Zelda"))
+        }
+        // Something else is under the kept name already.
+        for (other in listOf("OTHER-7", "longer than that")) {
+            val r = abandoned()
+            r.dav.seed(keptX, other.toByteArray())
+            assertEquals(1, r.states.eject(game, true).errors.size)
+            assertTrue(r.dav.requests.none { it.startsWith("PUT") })
+            assertEquals("CLOUD-X", r.dav.text(statePath))
+            assertEquals(other, r.dav.text(keptX))
+        }
+        // It is kept already: that is enough.
+        val r = abandoned()
+        r.dav.seed(keptX, "CLOUD-X".toByteArray())
+        assertEquals(listOf("Zelda"), r.states.eject(game, true).pushed)
+    }
+
+    @Test
+    fun aDescriptionThatArrivesAtTheLastMomentStops() {
+        val r = abandoned()
+        var reads = 0
+        r.dav.beforeRequest = {
+            if (it == "GET $metaPath" && ++reads == 2) seedRemote(r.dav, "CLOUD-X".toByteArray(), sha256Hex("SAVE".toByteArray()), 1)
+        }
+        val rep = r.states.eject(game, true)
+        assertLeftAlone("described", r)
+        assertTrue(rep.errors.isEmpty() && rep.pushed.isEmpty())
+        r.dav.beforeRequest = null
+        assertEquals(listOf("Zelda"), r.states.syncAll(library, automatic = true).asked) // a normal state now
+    }
+
+    @Test
+    fun aDescriptionThatCannotBeReadAgainStops() {
+        val r = abandoned()
+        var reads = 0
+        r.dav.beforeRequest = { r.dav.down = it == "GET $metaPath" && ++reads == 2 }
+        assertEquals(1, r.states.eject(game, true).errors.size)
+        assertLeftAlone("unreadable", r)
+    }
+
+    @Test
+    fun aFileThatChangesBeforeTheUploadStaysAsItIs() {
+        val r = abandoned()
+        r.dav.beforePut = { if (it == statePath) { r.dav.beforePut = null; r.dav.seed(statePath, "CLOUD-Y".toByteArray()) } }
+        val rep = r.states.eject(game, true)
+        assertTrue(rep.pushed.isEmpty())
+        assertEquals("CLOUD-Y", r.dav.text(statePath))
+        assertFalse(r.dav.files.containsKey(metaPath))
+        assertEquals("CLOUD-X", r.dav.text(keptX))
+        assertNull(r.index.pending("mGBA", "Zelda"))
+        assertTrue(r.index.isUnsent("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun aSlowUploadersSidecarBetweenOurStateAndOursIsRepaired() {
+        val r = abandoned()
+        r.dav.beforePut = {
+            if (it == metaPath) {
+                r.dav.beforePut = null
+                r.dav.seed(metaPath, StateMeta(shaX, 7, "\"sha256-$shaX\"", 1, "A", "v", "mGBA", "none").format().toByteArray())
+            }
+        }
+        assertEquals(1, r.states.eject(game, true).errors.size)
+        assertNotNull(r.index.pending("mGBA", "Zelda"))
+        assertEquals(listOf("Zelda"), r.states.syncAll(library, automatic = true).pushed)
+        assertEquals(shaB, StateMeta.parse(r.dav.files[metaPath]!!.bytes)!!.sha256)
+        assertEquals("STATE-B", r.dav.text(statePath))
+        assertEquals("CLOUD-X", r.dav.text(keptX))
+    }
+
+    @Test
+    fun theUploaderComesBackAndLosesNothing() {
+        for (ownNew in listOf(false, true)) {
+            val dav = StateFakeDav().apply { shaEtags = true }
+            skewMs = 0L
+            val a = rig(dav, "A", now = dav.now)
+            a.local.states["mGBA/Zelda"] = "CLOUD-X".toByteArray()
+            a.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+            dav.failMetaPut = true // it falls asleep between the two uploads
+            a.states.eject(game, true)
+            dav.failMetaPut = false
+            assertEquals(shaX, a.index.pending("mGBA", "Zelda")!!.sha)
+            val b = rig(dav, "B", now = dav.now + tenMinutes)
+            b.local.states["mGBA/Zelda"] = "STATE-B".toByteArray()
+            b.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+            assertEquals(listOf("Zelda"), b.states.eject(game, true).pushed)
+            if (ownNew) {
+                a.local.states["mGBA/Zelda"] = "STATE-A2".toByteArray()
+                a.local.mtimes["mGBA/Zelda"] = 77
+                a.states.noteEject(game, true)
+            }
+            val rep = a.states.syncAll(library, automatic = true)
+            assertNull(a.index.pending("mGBA", "Zelda"))
+            assertEquals("CLOUD-X", dav.text(keptX))
+            assertEquals("STATE-B", dav.text(statePath))
+            if (ownNew) {
+                assertEquals(listOf("Zelda"), rep.asked)
+                assertEquals("STATE-A2", String(a.local.states["mGBA/Zelda"]!!))
+            } else {
+                assertEquals(listOf("Zelda"), rep.pulled)
+                assertEquals("CLOUD-X", String(a.local.backups.single().second)) // kept before the install
+                assertEquals("STATE-B", String(a.local.states["mGBA/Zelda"]!!))
+            }
+        }
     }
 }
 

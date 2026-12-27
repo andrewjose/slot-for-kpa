@@ -80,6 +80,9 @@ internal object StateLimits {
      */
     const val BRIEF_SITTING_MS: Long = 60_000L
 
+    /** A state on the server without a description for this long (server time) is not being written any more. */
+    const val NO_DESCRIPTION_MS: Long = 10L * 60 * 1000
+
     /** ST7: the announcement is a small request that must get out before the device sleeps. */
     val ANNOUNCE = DavTimeouts(connectMillis = 5_000, readMillis = 5_000, totalMillis = 10_000L)
 }
@@ -449,6 +452,24 @@ internal object StateDecide {
             ShrinkGuard.stateShrinks(remote.size, local.size)
         ) return StateAction.SKIP_SMALLER
         return action
+    }
+
+    /**
+     * May this device's state replace a cloud state that its own device never described (it uploaded the file and not the
+     * sidecar)? The caller has made sure that this is a normal run, that the file is not this device's own upload and
+     * that no announcement describes it; it keeps the cloud's state first and uploads only over the file it looked at.
+     * All of these must hold:
+     *  - the server names the content ([etagSha]), so that the kept copy can be checked, and it is another one;
+     *  - the file has been there for [StateLimits.NO_DESCRIPTION_MS] by the server's clock ([ageMs]; null: not known);
+     *  - the state here goes with the save that is here now, and is newer than the last synced one: a device with nothing
+     *    new never replaces;
+     *  - it is not tiny next to the cloud's (G1).
+     */
+    fun replacesAbandoned(local: StateSide?, save: String?, baseSha: String?, remoteSize: Long, etagSha: String?, ageMs: Long?): Boolean {
+        if (local == null || save == null || local.pairedSave != save || local.sha == baseSha) return false
+        if (etagSha == null || etagSha == local.sha) return false
+        if (ageMs == null || ageMs < StateLimits.NO_DESCRIPTION_MS) return false
+        return remoteSize > 0L && !ShrinkGuard.stateShrinks(remoteSize, local.size)
     }
 
     private fun decideTimes(
@@ -1440,8 +1461,6 @@ internal class CloudStates(
     private val leftNow = HashMap<StateId, StateLeft>()
 
     private fun <T> memory(block: () -> T): T = synchronized(memory) { block() }
-
-    private val NO_DESCRIPTION_MS = 10L * 60 * 1000
 
     private fun noteLeft(game: LibraryGame, left: Pair<StateLeftKind, String>?) = memory<Unit> {
         if (left == null) leftNow.remove(id(game)) else leftNow[id(game)] = StateLeft(game, left.first, left.second)
@@ -2734,19 +2753,26 @@ internal class CloudStates(
             val known = (if (first != null && first.meta == null) repairPending(game, first, report) else null) ?: first
             judge(if (known != null && look == Look.RUN) describe(game, known) else known)
         }
-        val action = judged.action
         val remote = judged.remote
         seen.remote = remote
         seen.etag = remote?.entry?.etag
         val meta = remote?.meta
         val remoteSide = judged.remoteSide
         val base = judged.base
+        // Its device never described the cloud's state: it can be replaced once that is certain ([StateDecide.replacesAbandoned]).
+        val nameless = remote?.takeIf { look == Look.RUN && judged.action == StateAction.SKIP_REMOTE_UNKNOWN && !ownUpload(game, it.entry) }
+        val namelessSha = nameless?.let { CloudLayout.shaFromEtag(it.entry.etag) }
+        val namelessAge = nameless?.let { serverAge(it.entry.mtime) }
+        val abandonedSha = namelessSha?.takeIf {
+            nameless.unannounced && StateDecide.replacesAbandoned(localSide, save, base, nameless.entry.size, it, namelessAge)
+        }
+        val action = if (abandonedSha != null) StateAction.PUSH else judged.action
         seen.newer = action == StateAction.PULL || action == StateAction.ASK || (action == StateAction.SKIP_SMALLER && meta?.sha256 != base)
         seen.left = StateDecide.leftKind(action, save, localSide, remoteSide)
         // Without a description for long enough it is not "being written" any more: the player is told.
         val written = remote?.entry?.mtime ?: 0L
         if (action == StateAction.SKIP_REMOTE_UNKNOWN && written > 0 &&
-            clock() + (clockSkewMs() ?: 0L) - written > NO_DESCRIPTION_MS) {
+            clock() + (clockSkewMs() ?: 0L) - written >= StateLimits.NO_DESCRIPTION_MS) {
             seen.left = StateLeftKind.NO_DESCRIPTION to remote?.entry?.etag.orEmpty()
         }
         when (look) {
@@ -2818,7 +2844,7 @@ internal class CloudStates(
                     index.markUnsent(core, stem)
                     return Ended.AGAIN
                 }
-                if (push(game, localSide!!, remote, report, look)) {
+                if (push(game, localSide!!, remote, report, look, abandonedSha)) {
                     seen.etag = index.base(core, stem)?.etag
                     return Ended.DONE
                 }
@@ -2858,7 +2884,13 @@ internal class CloudStates(
                 return stale()
             }
             StateAction.SKIP_REMOTE_UNKNOWN -> {
-                report.skipped.add("${game.title}: the cloud state is being written or has no description")
+                // A new state here waits behind it, and it can't be told when, or as what, the cloud's may be replaced.
+                val waits = nameless != null && seen.left?.first == StateLeftKind.NO_DESCRIPTION && (namelessSha == null || namelessAge == null) &&
+                    save != null && localSide != null && localSide.pairedSave == save && localSide.sha != base
+                report.skipped.add(
+                    if (waits) "${game.title}: the cloud state was never finished by its device; this device's state is not uploaded"
+                    else "${game.title}: the cloud state is being written or has no description",
+                )
                 return Ended.AGAIN
             }
             StateAction.SKIP_TOO_BIG -> {
@@ -2910,6 +2942,19 @@ internal class CloudStates(
                 return Ended.LEFT
             }
         }
+    }
+
+    /** The undescribed file [entry] is, or may be, what this device was uploading: [repairPending] settles it. */
+    private fun ownUpload(game: LibraryGame, entry: DavEntry): Boolean {
+        val p = index.pending(game.core, game.saveStem) ?: return false
+        return p.prevEtag != entry.etag || p.sha == CloudLayout.shaFromEtag(entry.etag)
+    }
+
+    /** How long a file of the server's time [mtime] has been there, by the server's clock; null when that is not certain. */
+    private fun serverAge(mtime: Long): Long? = try {
+        if (mtime <= 0L || clockSkewed()) null else clockSkewMs()?.let { clock() + it - mtime }
+    } catch (e: Exception) {
+        null
     }
 
     private fun question(game: LibraryGame, mine: StateSide, meta: StateMeta, etag: String?) = StateIndex.Question(
@@ -3072,9 +3117,13 @@ internal class CloudStates(
 
     private sealed class Remote {
         object Absent : Remote()
-        /** [from]: where [meta] comes from when the sidecar on the server does not describe the file. */
+        /**
+         * [from]: where [meta] comes from when the sidecar on the server does not describe the file. [unannounced]: the
+         * announcement was looked for, and there is none about this file.
+         */
         class Found(
             val entry: DavEntry, val meta: StateMeta?, val metaEtag: String?, val metaPresent: Boolean, val from: Source = Source.SIDECAR,
+            val unannounced: Boolean = false,
         ) : Remote()
 
         enum class Source { SIDECAR, ANNOUNCEMENT, BASE }
@@ -3129,9 +3178,14 @@ internal class CloudStates(
         }
         val sha = CloudLayout.shaFromEtag(etag) ?: return none
         if (index.pending(game.core, game.saveStem)?.sha == sha) return none // this device's own: repairPending
-        val said = (client.get(StateLayout.next(game.core, game.saveStem), StateLimits.MAX_META_BYTES) as? DavOk)
-            ?.value?.bytes?.let { StateMeta.parse(it) } ?: return none
-        if (said.sha256 != sha || said.core != game.core || (entry.size >= 0 && said.size != entry.size)) return none
+        val said = when (val a = client.get(StateLayout.next(game.core, game.saveStem), StateLimits.MAX_META_BYTES)) {
+            is DavOk -> StateMeta.parse(a.value.bytes)
+            is DavFailure.NotFound, is DavFailure.TooLarge -> null
+            is DavFailure -> return none // not known
+        }
+        if (said == null || said.sha256 != sha || said.core != game.core || (entry.size >= 0 && said.size != entry.size)) {
+            return Remote.Found(entry, null, metaEtag, metaPresent, unannounced = true)
+        }
         memory { lastRemote[id(game)] = sha }
         return Remote.Found(entry, said.copy(etag = etag), metaEtag, metaPresent, Remote.Source.ANNOUNCEMENT)
     }
@@ -3180,8 +3234,13 @@ internal class CloudStates(
         entry.etag != null && meta.etag == entry.etag && (entry.size < 0 || meta.size == entry.size) && meta.core == game.core &&
             (CloudLayout.shaFromEtag(entry.etag)?.let { it == meta.sha256 } ?: true)
 
-    /** True when the state is on the server, with its sidecar, and recorded. */
-    private fun push(game: LibraryGame, side: StateSide, remote: Remote.Found?, report: StateReport, look: Look = Look.RUN): Boolean {
+    /**
+     * True when the state is on the server, with its sidecar, and recorded. [abandonedSha]: the content of the cloud's
+     * state when nothing describes it and it may be replaced all the same ([StateDecide.replacesAbandoned]).
+     */
+    private fun push(
+        game: LibraryGame, side: StateSide, remote: Remote.Found?, report: StateReport, look: Look = Look.RUN, abandonedSha: String? = null,
+    ): Boolean {
         val core = game.core
         val stem = game.saveStem
         val tmp = tempFile("up")
@@ -3202,7 +3261,11 @@ internal class CloudStates(
             // E ii: the cloud's state is kept under an immutable name before it is replaced.
             // ST9: not a snapshot of a sleeping game this install uploaded itself: its next moment follows it anyway.
             val ownSnapshot = remote?.meta != null && remote.meta.sha256 == index.snapshot(core, stem)
-            if (remote != null && !ownSnapshot && !keepReplaced(game, remote, client, report)) return false
+            if (remote != null && !ownSnapshot) {
+                val kept = if (abandonedSha != null) keepAbandoned(game, remote, abandonedSha, client, report)
+                else keepReplaced(game, remote, client, report)
+                if (!kept) return false
+            }
             if (retired) return false
             val madeMs = side.madeMs.takeIf { it > 0 } ?: clock()
             val paired = side.pairedSave ?: return false // never sent without the save it goes with
@@ -3292,15 +3355,7 @@ internal class CloudStates(
         }
         val from = StateLayout.file(game.core, game.saveStem)
         val to = StateLayout.kept(game.core, game.saveStem, meta.sha256)
-        fun copy(src: String, dst: String): DavResult<Unit> {
-            var r = client.copy(src, dst, overwrite = false)
-            if (r is DavFailure.Conflict) {
-                client.mkdirs(StateLayout.coreDir(game.core))
-                r = client.copy(src, dst, overwrite = false)
-            }
-            return r
-        }
-        when (val r = copy(from, to)) {
+        when (val r = copyOnce(game, client, from, to)) {
             is DavOk, is DavFailure.PreconditionFailed -> {}
             is DavFailure.NotFound -> return true // gone meanwhile: the If-Match upload then fails on its own
             is DavFailure -> {
@@ -3315,13 +3370,57 @@ internal class CloudStates(
             return false
         }
         if (remote.metaPresent && remote.from == Remote.Source.SIDECAR) {
-            when (val r = copy(StateLayout.meta(game.core, game.saveStem), to + StateLayout.META_SUFFIX)) {
+            when (val r = copyOnce(game, client, StateLayout.meta(game.core, game.saveStem), to + StateLayout.META_SUFFIX)) {
                 is DavOk, is DavFailure.PreconditionFailed, is DavFailure.NotFound -> {}
                 is DavFailure -> log("cloud states: the kept state's description was not copied: $r")
             }
         }
         log("cloud states: ${game.title}: the replaced cloud state is kept as ${to.substringAfterLast('/')}")
         return true
+    }
+
+    /**
+     * [keepReplaced] for a cloud state without a description, whose content [sha] only the server's ETag names. Its
+     * description may have come meanwhile: then nothing is replaced. The copy counts as kept only when the server says that
+     * it has the same size and the same content. No sidecar is copied: there is none for it.
+     */
+    private fun keepAbandoned(game: LibraryGame, remote: Remote.Found, sha: String, client: WebDavApi, report: StateReport): Boolean {
+        when (val m = client.get(StateLayout.meta(game.core, game.saveStem), StateLimits.MAX_META_BYTES)) {
+            is DavOk -> if (StateMeta.parse(m.value.bytes)?.let { describes(it, remote.entry, game) } == true) {
+                report.skipped.add("${game.title}: the cloud state changed during the sync (its description arrived)")
+                return false
+            }
+            is DavFailure.NotFound -> {}
+            is DavFailure -> {
+                report.fail("${game.title}: the cloud state's description could not be read ($m); not uploaded", m)
+                return false
+            }
+        }
+        val to = StateLayout.kept(game.core, game.saveStem, sha)
+        when (val r = copyOnce(game, client, StateLayout.file(game.core, game.saveStem), to)) {
+            is DavOk, is DavFailure.PreconditionFailed -> {} // 412: kept already; checked below
+            is DavFailure -> {
+                report.fail("${game.title}: the unfinished cloud state could not be kept before replacing it ($r); not uploaded", r)
+                return false
+            }
+        }
+        val seen = client.stat(to).valueOrNull()
+        if (seen == null || seen.isDir || seen.size != remote.entry.size || CloudLayout.shaFromEtag(seen.etag) != sha) {
+            report.fail("${game.title}: the kept copy of the unfinished cloud state does not match it; not uploaded")
+            return false
+        }
+        log("cloud states: ${game.title}: the unfinished cloud state is kept as ${to.substringAfterLast('/')}")
+        return true
+    }
+
+    /** Server-side COPY that never overwrites. */
+    private fun copyOnce(game: LibraryGame, client: WebDavApi, from: String, to: String): DavResult<Unit> {
+        var r = client.copy(from, to, overwrite = false)
+        if (r is DavFailure.Conflict) {
+            client.mkdirs(StateLayout.coreDir(game.core))
+            r = client.copy(from, to, overwrite = false)
+        }
+        return r
     }
 
     // -- 3.0.20 (S-ASK) questions ---------------------------------------------------------------
