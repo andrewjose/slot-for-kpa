@@ -189,7 +189,7 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `MainActivity.kt:3215` | RA sign out, unlocks pending | `"Unlocks still saving. Sign-out cancelled."` | 3.5 s | 41 ch, 1 / 1 lines | U | keep |
 | `MainActivity.kt:3241` | RA sign out failed | `"Couldn't sign out. Restart slot. and try again."` | 3.5 s | 47 ch, 1 / 2 lines | U | keep |
 | `MainActivity.kt:3260` | RA signed out | `"Signed out of RA. Unlocks kept."` | 3.5 s | 31 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:3263` | RA sign out unfinished | `"Sign-out unfinished. Unlocks kept."` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:3300` | RA sign out unfinished | `"Sign-out unfinished. Unlocks kept."` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
 | `MainActivity.kt:3338` | RA signed in | `"Signed in as " + done.username + ". Preparing achievements…"` | 3.5 s | 25 ch, 1 / 1 lines | U | keep |
 | `MainActivity.kt:3384` | Library > Share Core Saves while a game is in | `ShellNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `MainActivity.kt:3390` | Share Core Saves could not be written | `ShellNotices.settingNotSaved()` | 3.5 s |  | E | Couldn't save this setting |
@@ -212,7 +212,7 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `MainActivity.kt:3789` | Save Log with no log | `ShellNotices.noDebugLog()` | 3.5 s |  | E | No Debug Log yet / Turn it on in Settings > Interface |
 | `MainActivity.kt:3823` | Screenshot hotkey | `ShellNotices.screenshot(saved)` | 3.5 s |  | F | "Screenshot saved" ; failure E "Couldn't save the screenshot" |
 | `MainActivity.kt:3841` | Delete Wallpaper failed | `ShellNotices.wallpaperNotRemoved()` | 3.5 s |  | E | Couldn't remove the wallpaper |
-| `MainActivity.kt:3889` | Wallpaper / theme imported | `ShellNotices.wallpaperUpdated()` | 3.5 s |  | F | Wallpaper updated |
+| `MainActivity.kt:3926` | Wallpaper / theme imported | `ShellNotices.wallpaperUpdated()` | 3.5 s |  | F | Wallpaper updated |
 | `MainActivity.kt:3892` | Wallpaper import failed | `ShellNotices.fileNotImported( error.message?.takeIf { it.startsWith("Wallpaper must") })` | 3.5 s | 14 ch, 1 / 1 lines | E | "Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2 |
 | `MainActivity.kt:3915` | Allow Updates page: Android's setting did not open | `ShellText.ALLOW_UPDATES` | 3.5 s |  | E | as the page: Allow updates from slot. in Android settings |
 | `MainActivity.kt:3981` | Roll back: settings backup failed | `ShellNotices.settingsBackupFailed()` | 3.5 s |  | E | Couldn't back up settings / Nothing was changed |
@@ -221,12 +221,12 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `MainActivity.kt:4103` | Redo All Labels failed | `ShellNotices.labelsNotRedone()` | 3.5 s |  | E | Couldn't redo the labels |
 | `MainActivity.kt:4108` | Redo All Labels started | `ShellNotices.redoingLabels(result.removed, result.kept)` | 3.5 s |  | N | Redoing $n labels / Keeping your $kept picks |
 | `MainActivity.kt:4122` | SELECT menu R1 (rescrape one label): five texts via say() | "You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label." | 3.5 s |  | N | "Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label" |
-| `MainActivity.kt:4151` | Rescrape finished | `ShellNotices.labelRescraped(saved, removed)` | 3.5 s |  | N | "Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed" |
+| `MainActivity.kt:4188` | Rescrape finished | `ShellNotices.labelRescraped(saved, removed)` | 3.5 s |  | N | "Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed" |
 | `MainActivity.kt:4240` | Cart Studio: picture picker failed | `ShellNotices.noPictures()` | 3.5 s |  | E | Couldn't open your pictures |
 | `MainActivity.kt:4298` | Cart label picker with nothing selected | `ShellNotices.selectGameFirst()` | 3.5 s |  | E | Select a game first |
 | `MainActivity.kt:4309` | Remove custom label failed | `ShellNotices.labelNotRemoved()` | 3.5 s |  | E | Couldn't remove this label |
 | `MainActivity.kt:4315` | Custom label removed | `ShellNotices.labelRemoved()` | 3.5 s |  | F | Label removed |
-| `MainActivity.kt:4363` | Custom label imported | `ShellNotices.labelUpdated()` | 3.5 s |  | F | Label updated |
+| `MainActivity.kt:4400` | Custom label imported | `ShellNotices.labelUpdated()` | 3.5 s |  | F | Label updated |
 | `MainActivity.kt:4366` | Custom label import failed | `ShellNotices.labelNotImported( error.message?.takeIf { it.startsWith("Labels must") })` | 3.5 s | 11 ch, 1 / 1 lines | E | "Couldn't import this label" ; a "Labels must ..." reason goes on line 2 |
 | `MainActivity.kt:4434` | System ROM folder picked | `ShellNotices.folderGivesSystem(romSystem.label)` | 3.5 s |  | N | $system games come from this folder |
 | `MainActivity.kt:4449` | Extra ROM folder already present | `ShellNotices.folderAlreadyInLibrary()` | 3.5 s |  | E | That folder is already in the library |
@@ -333,7 +333,7 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `saves/cloud/android/CloudUi.kt:1246` | Cancel Sync | `if (n > 0 \|\| waiting) CloudNotices.news(what) else CloudNotices.flash("No sync is running")` | 3.5 s | 18 ch, 1 / 1 lines | N | "Cancelling the sync" ("Cancelling" on a pull page) ; F "No sync is running" |
 | `saves/cloud/android/CloudUi.kt:1275` | Sync stopped before it listed the server | "Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue." | 3.5 s |  | N | "Sync cancelled" or "Sync timed out after $t" / Nothing was changed |
 | `saves/cloud/android/CloudUi.kt:1300` | First sync plan ready while a game runs | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:1303` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1361` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `saves/cloud/android/CloudUi.kt:1304` | Sync refused: one is running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
 | `saves/cloud/android/CloudUi.kt:1311` | Sync could not reach the server | Couldn't sync / (cause), or the reach notice | 3.5 s |  | E | keep |
 | `saves/cloud/android/CloudUi.kt:1371` | Background sync finished: a replaced save, then what needs the player | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | E | "Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y" |
@@ -344,19 +344,19 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `saves/cloud/android/CloudUi.kt:1523` | Sync This Game: no usable server | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
 | `saves/cloud/android/CloudUi.kt:1527` | Sync This Game before the first sync | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
 | `saves/cloud/android/CloudUi.kt:1531` | Sync This Game: the newest save never reached the save folder (3.3.0) | Not synced: play and eject once more / Its newest save isn't in your save folder yet | 3.5 s | 45 ch, 1 / 2 lines | E | keep |
-| `saves/cloud/android/CloudUi.kt:1556` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1644` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `saves/cloud/android/CloudUi.kt:1557` | refused: running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
 | `saves/cloud/android/CloudUi.kt:1558` | refused: first sync pending | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
 | `saves/cloud/android/CloudUi.kt:1559` | failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line) |
-| `saves/cloud/android/CloudUi.kt:1560` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
+| `saves/cloud/android/CloudUi.kt:1648` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
 | `saves/cloud/android/CloudUi.kt:1602` | Cloud Copies unreadable | `if (found is Listed.Unreadable) CloudNotices.copiesUnreadable(found.failure) else CloudNotices.problem("Couldn't read the cloud copies")` | 3.5 s | 30 ch, 1 / 1 lines | E | Couldn't read the cloud copies / (cause, one line) |
 | `saves/cloud/android/CloudUi.kt:1663` | Pull while playing, or while another one runs | `why` | 3.5 s |  | E | Eject the game first ; A sync is already running |
 | `saves/cloud/android/CloudUi.kt:1687` | Pull copy needs a second OK, but the player has left the page | `CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title))` | 3.5 s | 28 ch, 1 / 1 lines | E | Not pulled: it needs your OK / $game |
 | `saves/cloud/android/CloudUi.kt:1692` | Copy pulled | `CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Backups")` | 3.5 s | 28 ch, 1 / 1 lines | N | Cloud copy is on this device / Undo: Save Backups > Backups |
-| `saves/cloud/android/CloudUi.kt:1696` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
+| `saves/cloud/android/CloudUi.kt:1784` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
 | `saves/cloud/android/CloudUi.kt:1706` | Cloud Copies: a state card chosen while a game runs | Eject the game first | 3.5 s |  | E | keep |
 | `saves/cloud/android/CloudUi.kt:1714` | Cloud Copies: the ten slots could not be read | Couldn't pull it / (reason) | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:1739` | A state was put into a slot, or could not be | State is in slot $n / $game; or Couldn't pull it | 3.5 s | 28 ch, 1 / 1 lines | N | keep |
+| `saves/cloud/android/CloudUi.kt:1827` | A state was put into a slot, or could not be | State is in slot $n / $game; or Couldn't pull it | 3.5 s | 28 ch, 1 / 1 lines | N | keep |
 | `saves/cloud/android/CloudUi.kt:1879` | Answer a state question while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `saves/cloud/android/CloudUi.kt:1881` | Answer while Clean Up Save Names runs | `CloudNotices.cleanUpRunning()` | 3.5 s |  | E | Clean Up Save Names is running / Answer again when it has finished |
 | `saves/cloud/android/CloudUi.kt:1957` | CHOOSE A SAVE STATE (slot): the answer failed and the page was left | Couldn't apply the choice / $game: (reason) | 3.5 s |  | E | keep |
