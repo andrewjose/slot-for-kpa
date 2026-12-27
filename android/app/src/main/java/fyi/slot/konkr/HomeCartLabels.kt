@@ -50,8 +50,18 @@ internal object HomeCartLabels {
 
     private val retry = AutoLabelRetryPolicy()
 
+    /** A cart is hashed once per run of the app (not written to disk). */
+    private val hashes = LabelMemo<Pair<String, String?>>()
+
+    internal fun checksumsOf(rom: Rom, read: () -> Pair<String, String?>): Pair<String, String?> =
+        hashes.get(rom.uri, rom.size, rom.modified)
+            ?: read().also { hashes.put(rom.uri, rom.size, rom.modified, it) }
+
     /** Redo All Labels: this session's finished and failed carts are tried again. */
-    fun forgetTries() = retry.forgetAll()
+    fun forgetTries() {
+        retry.forgetAll()
+        hashes.clear()
+    }
 
     internal fun rearmExhausted(nowMs: Long): Int = retry.rearmExhausted(nowMs)
 
@@ -71,6 +81,7 @@ internal object HomeCartLabels {
      *  real-label copy stays (it is overwritten by the new scrape). */
     internal fun forgetOne(context: Context, uri: String) {
         retry.reset(uri)
+        hashes.forget(uri)
         try {
             val state = state(context)
             val real = realDone(context)
@@ -685,19 +696,26 @@ internal object HomeCartLabels {
         }, "slot-home-labels").apply { isDaemon = true }
     }
 
+    private fun hash(context: Context, rom: Rom): Pair<String, String?> =
+        LabelTiming.time(LabelTiming.Kind.HASH) {
+            val stream = context.contentResolver.openInputStream(Uri.parse(rom.uri))
+                ?: throw IllegalStateException("ROM unreadable")
+            RomSource.useRom(stream, rom.filename.ifBlank { rom.title }) { input, _ -> checksums(input) }
+        }
+
     private fun prefetch(context: Context, roms: List<Rom>,
                          shouldContinue: () -> Boolean): Map<String, Prefetched> {
         val jobs = roms.map { rom ->
             rom.uri to workers.submit<Prefetched?> {
                 if (!shouldContinue()) return@submit null
                 try {
-                    val stream = context.contentResolver.openInputStream(Uri.parse(rom.uri))
-                        ?: return@submit null
-                    val (whole, bare) = RomSource.useRom(stream, rom.filename.ifBlank { rom.title }) { input, _ ->
-                        checksums(input)
-                    }
+                    val (whole, bare) = checksumsOf(rom) { hash(context, rom) }
                     LabelNet.take()
-                    val own = try { ownLabel(context, rom, listOfNotNull(whole, bare).distinct()) }
+                    val own = try {
+                        LabelTiming.time(LabelTiming.Kind.OWN) {
+                            ownLabel(context, rom, listOfNotNull(whole, bare).distinct())
+                        }
+                    }
                         catch (error: Exception) { Log.w(TAG, "Own art set lookup failed", error); null }
                     Prefetched(whole, bare, own, LabelNet.take())
                 } catch (error: Exception) {
@@ -905,6 +923,11 @@ internal object HomeCartLabels {
         val ready = missing.filter { retry.ready(it.uri, now) }
         val pre = HashMap<String, Prefetched>()
         var prefetchedUntil = 0
+        var written = 0
+        var notFound = 0
+        var retried = 0
+        val started = LabelTiming.clock()
+        LabelTiming.reset()
         for ((i, rom) in ready.withIndex()) {
             if (!shouldContinue() || asks >= MAX_ATTEMPTS) break
             if (i >= prefetchedUntil) {
@@ -921,18 +944,17 @@ internal object HomeCartLabels {
             try {
                 val early = pre[rom.uri]
                 early?.trouble?.let(LabelNet::failed)
-                val (whole, bare) = early?.let { it.whole to it.bare } ?: run {
-                    val stream = context.contentResolver.openInputStream(Uri.parse(rom.uri))
-                        ?: throw IllegalStateException("ROM unreadable")
-                    RomSource.useRom(stream, rom.filename.ifBlank { rom.title }) { input, _ ->
-                        checksums(input)
-                    }
-                }
+                val (whole, bare) = early?.let { it.whole to it.bare }
+                    ?: checksumsOf(rom) { hash(context, rom) }
                 dumps = listOfNotNull(whole, bare).distinct()
                 // slot. for Android's own art set first (art.slot-android.app),
                 // then ScreenScraper for the dumps it doesn't hold.
                 val own = if (early != null) early.own
-                    else try { ownLabel(context, rom, listOfNotNull(whole, bare).distinct()) }
+                    else try {
+                        LabelTiming.time(LabelTiming.Kind.OWN) {
+                            ownLabel(context, rom, listOfNotNull(whole, bare).distinct())
+                        }
+                    }
                     catch (error: Exception) { Log.w(TAG, "Own art set lookup failed", error); null }
                 var guessed = false
                 var media: Media? = own?.first
@@ -940,7 +962,9 @@ internal object HomeCartLabels {
                 val sums = listOfNotNull(whole, bare).distinct()
                 if (own == null && creds == null) {
                     asks++
-                    val guess = guessLabel(context, rom, sums, shouldContinue)
+                    val guess = LabelTiming.time(LabelTiming.Kind.GUESS) {
+                        guessLabel(context, rom, sums, shouldContinue)
+                    }
                     if (guess == null) {
                         outcome = if (!shouldContinue()) "INTERRUPTED"
                             else if (guessUnavailable) "NETWORK_ERROR" else "NOT_FOUND"
@@ -955,7 +979,7 @@ internal object HomeCartLabels {
                     var reply: Http? = null
                     for (crc in listOfNotNull(whole, bare).distinct()) {
                         if (!shouldContinue()) break
-                        reply = lookup(rom, crc, creds, shouldContinue)
+                        reply = LabelTiming.time(LabelTiming.Kind.SOURCE) { lookup(rom, crc, creds, shouldContinue) }
                         if (reply.code != 404) break
                         Thread.sleep(150L)
                     }
@@ -964,7 +988,9 @@ internal object HomeCartLabels {
                     if (answer.code == 404) {
                         // ScreenScraper doesn't know the dump either: the game
                         // it most likely is, from our own set.
-                        val guess = guessLabel(context, rom, sums, shouldContinue)
+                        val guess = LabelTiming.time(LabelTiming.Kind.GUESS) {
+                        guessLabel(context, rom, sums, shouldContinue)
+                    }
                         if (guess == null) {
                             outcome = if (guessUnavailable) "NETWORK_ERROR" else "NOT_FOUND"
                             continue
@@ -987,7 +1013,9 @@ internal object HomeCartLabels {
                         val json = JSONObject(String(answer.body, Charsets.UTF_8))
                         val picked = pick(medias(json), rom) ?: continue
                         Thread.sleep(100L)
-                        val image = get(picked.url, MAX_IMAGE, shouldContinue)
+                        val image = LabelTiming.time(LabelTiming.Kind.SOURCE) {
+                            get(picked.url, MAX_IMAGE, shouldContinue)
+                        }
                         if (image.code != 200) { outcome = "NETWORK_ERROR"; continue }
                         media = picked
                         imageBytes = image.body
@@ -1076,6 +1104,11 @@ internal object HomeCartLabels {
                             CartLabelPaths.file(context.filesDir, rom.uri).exists()) logKept(rom, "unreadable")
                     }
                 }
+                when (outcome) {
+                    "SAVED" -> written++
+                    "NOT_FOUND" -> notFound++
+                    "NETWORK_ERROR" -> retried++
+                }
                 if (!retry.pending(rom.uri)) checked++
                 AutoCartLabelDiagnostics.result(checked, savedTotal, outcome,
                     AutoCartLabelDiagnostics.HOME)
@@ -1083,6 +1116,8 @@ internal object HomeCartLabels {
             }
             if (asked) Thread.sleep(250L)
         }
+        if (ready.isNotEmpty()) Log.i(LabelTiming.TAG, LabelTiming.step("home", ready.size, written, notFound,
+            retried, LabelTiming.clock() - started))
         if (dirty) try {
             saveState(context, state)
             writeAtomic(File(context.filesDir, REAL_DONE), real.toString().toByteArray(Charsets.UTF_8))
