@@ -249,6 +249,12 @@ internal object RomPages {
         SlotPage.question("rom-cleanup-list", "NO LONGER ON THE SERVER") {
             body(RomUiText.CLEAN_UP_LIST + RomUiText.unreadableNote(unreadable) + RomUiText.keptNote(kept))
             problem(state.message)
+            // Ticks every listed game, or clears them all; kept (changed here) and unchecked games are not listed.
+            val all = state.ticked.isNotEmpty() && state.ticked.all { it }
+            card(listOf((if (all) "[x] " else "[ ] ") + "Select all"), key = "all") {
+                state.ticked.fill(!all)
+                state.message = null
+            }
             state.items.forEachIndexed { i, item ->
                 card(cleanUpCard(item, state.ticked[i]), key = "item:$i") {
                     state.ticked[i] = !state.ticked[i]

@@ -284,18 +284,31 @@ class RomSyncPagesTest {
         var c = page.content()
         assertEquals("NO LONGER ON THE SERVER", c.title)
         assertTrue(c.body!!.contains("Not checked: the ROM folder for GBA"))
-        assertEquals("[ ] " + game.title, c.rows[0].label)
+        assertEquals("[ ] Select all", c.rows[0].label)
+        assertEquals("[ ] " + game.title, c.rows[1].label)
         assertEquals(0, PageCursor.first(c).selected)
         c.row("REMOVE SELECTED").press(nav)
         assertEquals("Tick at least one game first.", page.content().problem)
         assertNull(confirmed)
-        c.rows[0].press(nav)
+        c.rows[1].press(nav)
         c = page.content()
         assertNull(c.problem)
-        assertEquals("[x] " + game.title, c.rows[0].label)
+        assertEquals("[x] " + game.title, c.rows[1].label)
+        assertEquals("[x] Select all", c.rows[0].label)
         c.row("REMOVE SELECTED").press(nav)
         assertEquals(listOf(game), confirmed)
         assertTrue(c.faults().toString(), c.faults().isEmpty())
+    }
+
+    @Test fun cleanUpSelectAllTicksAndClearsEveryGame() {
+        val items = listOf(game, game.copy(title = "Second Game"))
+        val ticks = RomTicks(items)
+        val page = RomPages.cleanUpList(ticks, emptyList(), emptyList()) {}
+        page.content().rows[0].press(nav)
+        assertEquals(items, ticks.chosen())
+        assertEquals("[x] Select all", page.content().rows[0].label)
+        page.content().rows[0].press(nav)
+        assertTrue(ticks.chosen().isEmpty())
     }
 
     @Test fun cleanUpQuestionsStartOnTheSafeRow() {
