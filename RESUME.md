@@ -1,5 +1,19 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## 3.3.0 RELEASED (2026-12-28)
+
+**State.** GitHub release `v3.3.0` = commit `e5c5379e` (branch `int/round-b` and `build/test-apk-v2.2.2`), versionCode 3116000,
+Test APK run 52351385332 (run 116), Checks run 52349376595. The owner playtested and approved; features were not each
+verified on a device. Asset `slot-aj-3.3.0-arm64.apk` md5 `c6454fd15f0662188de2b4bbf2e6e883`, signer SHA-256 `d14befdc...`.
+Nothing is running. The test25 entry below is history.
+
+**Open.** The release body on GitHub is CI's commit list; `docs/release-notes-3.3.0.md` is the written text (the cloud
+session may not edit releases). Silent Fast Forward: cause unknown. Parked: test25 spec WP4 to WP6 (wait for a device log).
+
+**How to resume.** PC: `E:\Projects\slot-for-kpa\HANDOFF.md` (`/mnt/e/Projects/slot-for-kpa/HANDOFF.md`); build folder
+`slot AJ 3.3.0 - release, Sync Now and ROM sync (personal)`. Next change: branch from `int/round-b`, bump `versionName`,
+test builds are draft-only `test/menu-t*` branches; a push to `build/test-apk*` publishes (only on the owner's word).
+
 ## TEST25: A FASTER SYNC AFTER WAKE (branch `int/round-b`, 2026-12-27): built locally, not pushed, not device-tested
 - Spec: `docs/test25-spec/SPEC.md`. Done: WP1 (timing lines), WP2 (no save read for idle games), WP3 (one look per states folder), WP7 (docs). Not done: WP4, WP5, WP6 and the save pass (spec section 9); they wait for a device log.
 - Next: review (spec 5.5 row by row, the epoch list, the Android glue by reading), CI Checks, test build, then the device check in spec section 12.
