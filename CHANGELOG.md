@@ -2,30 +2,30 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
-## v3.3.0 (not released)
+## v3.3.0 (2026-12-28)
 
-One save per file name, the same Polaroid slots on every device, and Set Up From Server. **Nothing here has been run on a device.** What to try: `docs/round-b-spec/PLAYTEST.txt`.
+One save per file name, the same Polaroid slots on every device, and Set Up From Server. The owner playtested and approved this release; the items below were not each checked separately on a device. Overview at three levels: `docs/release-3.3.0.md`. Things to try: `docs/round-b-spec/PLAYTEST.txt`.
 
 **Before you update:** take a server backup, and update every device. If a game is in two All Systems folders, read the "Fixed" line under Save names first.
 
 ### Shelf
 
 - **Clean Up ROMs** has a **Select all** checkbox above the list. Removing still asks first, and games changed on this device are still kept.
-- **A faster sync after wake (test25).** The save state sync now looks at each state folder once and leaves a game's save files alone when it has nothing to do; before, it asked about every file of every game. What is sent, fetched or asked is unchanged. A state file changed outside slot during a sync may be noticed one sync later. The Debug Log now times each sync. Not run on a device, and no speed-up was measured. Details: `docs/cloud-states.md`, section 10.
-- **Labels: an interrupted or offline try is no longer a failure (test25).** A download cut short by leaving slot is not remembered as "no label"; a pass that runs before the network is up retries after 10, 30, then 60 seconds, or when slot is back in front; a busy server is asked again after 10 and 30 seconds; and when the disc cover site fails, the LaunchBox box is used. Not run on a device. Details: `docs/late-labels.md`.
-- **Keep Screen On (test25).** A new MENU row holds the screen on until the device next sleeps, for long syncs and downloads. It is not saved as a setting; the row reads Let Screen Sleep while it is on.
-- **Sync Now shows what it is doing (test25).** A new DETAILS row lists what runs now or why nothing moves, what is still queued (saves, states, game transfers), and the last 15 sync lines of the log. It updates about once a second and changes nothing. The log now has a line for each finished upload and download. Details: `docs/cloud-saves.md`, section 14.
-- **Sync Now on the MENU (test24).** The second row syncs saves and states, then ROMs, on one page with one status line; X cancels what has not started. It keeps to Wi-Fi Only, Only While Charging and Pause and turns no system on. About is now reached by scrolling. It says "up to date" only when everything was looked at: save states that could not be checked, items that went to Didn't Sync and failed game transfers are named, and when nothing moved but something will be tried again it says `Saves: N left for later`. ROM Sync's "Check Now" row is renamed SYNC NOW: unlike the MENU row, what it queues still downloads on mobile data and off the charger. Retry, Resume and the Server Library's Get do the same for the game you chose, and none of them lets other queued files through any more. With nothing queued, ROM Sync no longer says "Everything is up to date" when it is paused, or when Wi-Fi Only or Only While Charging has kept it from checking for ten minutes. Details: `docs/cloud-saves.md`, section 14.
-- **Fewer requests in a sync of save states (test24).** A game with nothing to send or fetch is now judged from its folder's list instead of being asked about one by one, and several library changes in a row (ROMs deleted one by one) start one sync, 5 to 20 seconds later, instead of one each. Not timed on a device. Details: `docs/cloud-states.md`, section 9.
-- **Labels do less repeated work (test24).** One name list is downloaded once instead of twice, a network flicker no longer starts a pass with nothing to do, and a disc or cartridge already read is not read again while slot stays open. The Debug Log now times each step. No speed-up has been measured. Details: `docs/late-labels.md`.
-- **Debug Log: Fast Forward sound summary (test22).** When a Fast Forward ends, one line says whether the sound switch was on, how it was played and how much audio reached the speaker, to track down a silent Fast Forward.
+- **A faster sync after wake.** The save state sync now looks at each state folder once and leaves a game's save files alone when it has nothing to do; before, it asked about every file of every game. What is sent, fetched or asked is unchanged. A state file changed outside slot during a sync may be noticed one sync later. The Debug Log now times each sync. No speed-up was measured. Details: `docs/cloud-states.md`, section 10.
+- **Labels: an interrupted or offline try is no longer a failure.** A download cut short by leaving slot is not remembered as "no label"; a pass that runs before the network is up retries after 10, 30, then 60 seconds, or when slot is back in front; a busy server is asked again after 10 and 30 seconds; and when the disc cover site fails, the LaunchBox box is used. Details: `docs/late-labels.md`.
+- **Keep Screen On.** A new MENU row holds the screen on until the device next sleeps, for long syncs and downloads. It is not saved as a setting; the row reads Let Screen Sleep while it is on.
+- **Sync Now shows what it is doing.** A new DETAILS row lists what runs now or why nothing moves, what is still queued (saves, states, game transfers), and the last 15 sync lines of the log. It updates about once a second and changes nothing. The log now has a line for each finished upload and download. Details: `docs/cloud-saves.md`, section 14.
+- **Sync Now on the MENU.** The second row syncs saves and states, then ROMs, on one page with one status line; X cancels what has not started. It keeps to Wi-Fi Only, Only While Charging and Pause and turns no system on. About is now reached by scrolling. It says "up to date" only when everything was looked at: save states that could not be checked, items that went to Didn't Sync and failed game transfers are named, and when nothing moved but something will be tried again it says `Saves: N left for later`. ROM Sync's "Check Now" row is renamed SYNC NOW: unlike the MENU row, what it queues still downloads on mobile data and off the charger. Retry, Resume and the Server Library's Get do the same for the game you chose, and none of them lets other queued files through any more. With nothing queued, ROM Sync no longer says "Everything is up to date" when it is paused, or when Wi-Fi Only or Only While Charging has kept it from checking for ten minutes. Details: `docs/cloud-saves.md`, section 14.
+- **Fewer requests in a sync of save states.** A game with nothing to send or fetch is now judged from its folder's list instead of being asked about one by one, and several library changes in a row (ROMs deleted one by one) start one sync, 5 to 20 seconds later, instead of one each. Not timed. Details: `docs/cloud-states.md`, section 9.
+- **Labels do less repeated work.** One name list is downloaded once instead of twice, a network flicker no longer starts a pass with nothing to do, and a disc or cartridge already read is not read again while slot stays open. The Debug Log now times each step. No speed-up has been measured. Details: `docs/late-labels.md`.
+- **Debug Log: Fast Forward sound summary.** When a Fast Forward ends, one line says whether the sound switch was on, how it was played and how much audio reached the speaker, to track down a silent Fast Forward.
 - **Delete a game from this device:** SELECT on a game, then L1. It asks first, starting on Cancel, and warns when no other copy is known. When identical copies of the game are in several folders, a tick list asks which copies to delete; nothing is ticked at the start. All discs go; saves and states stay. Your server keeps its copy, and ROM Sync does not download the game again until you use Get.
 
 ### Saves
 
-- **A save state one device never finished uploading no longer blocks the others (test24).** After ten minutes, a device with a newer state for the same save keeps a copy of the unfinished one on the server and puts its own in place. When that can't be done safely because the server gives no way to check, the game is listed under Didn't Sync. Details: `docs/cloud-states.md`, section 9.
-- **No silent sync failures (test23).** Cloud Saves has a Didn't Sync list with the reason for each item that could not sync and will not sort itself out, and slot says so once. A state left alone on purpose gets its own notice.
-- **Fixed (test23):** a name containing ".." now syncs; a rejected "newer state is coming" announcement to the server; an entry stuck on "look for save again"; Restore Autosave and Gambatte Polaroids from another device; labels for WonderSwan and Neo Geo Pocket retry by themselves, and "Saving labels" no longer stays on screen.
+- **A save state one device never finished uploading no longer blocks the others.** After ten minutes, a device with a newer state for the same save keeps a copy of the unfinished one on the server and puts its own in place. When that can't be done safely because the server gives no way to check, the game is listed under Didn't Sync. Details: `docs/cloud-states.md`, section 9.
+- **No silent sync failures.** Cloud Saves has a Didn't Sync list with the reason for each item that could not sync and will not sort itself out, and slot says so once. A state left alone on purpose gets its own notice.
+- **Fixed:** a name containing ".." now syncs; a rejected "newer state is coming" announcement to the server; an entry stuck on "look for save again"; Restore Autosave and Gambatte Polaroids from another device; labels for WonderSwan and Neo Geo Pocket retry by themselves, and "Saving labels" no longer stays on screen.
 
 - **Fixed: Save Backups could look in the wrong system for some zipped games.**
 
@@ -35,8 +35,8 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 ### ROM Sync
 
-- **A request from the PC ends when you cancel its downloads (test24).** It showed "queued" for ever; it now shows failed, "cancelled on the device". The same goes for a request whose downloads are no longer in the queue.
-- **No more busy loop (test24).** When the queue runs and nothing moves, slot now waits one second before it tries again.
+- **A request from the PC ends when you cancel its downloads.** It showed "queued" for ever; it now shows failed, "cancelled on the device". The same goes for a request whose downloads are no longer in the queue.
+- **No more busy loop.** When the queue runs and nothing moves, slot now waits one second before it tries again.
 - **The Server Library fits small square screens:** one list, L1/R1 change the system, START opens the actions. Larger screens are unchanged.
 - **Debug requests (off by default):** your PC can ask a device for its status and Debug Log. Needs the new save server.
 - **Every system now starts Off.** Systems you set keep their setting. A system you never set is Off after the update: its games here are not updated and new ones are not offered for upload until you turn it on. Tap order: Off, On demand, Auto-sync.
@@ -110,6 +110,19 @@ Details: `docs/rom-sync.md`.
 - **Library > Set Up From Server** sets up a device: server, check, ROM folder, what to get, progress. A build with a server address also shows it on a fresh install. It starts on the games you have saves for. Games appear on the shelf during a long download (every 10 games or 10 minutes), not only at its end. Details: `docs/guided-setup.md`.
 - **Fast Forward sound:** where Android refuses its pitch-keeping stretch, slot. now stretches the sound itself, so it no longer plays at a raised pitch. Fast Forward Sound keeps its default (Off on new installs). Details: `docs/ff-audio-stretch.md`.
 - **Shader Settings (personal builds only):** the Custom shader has a page for vignette, spotlight, mask, halo, bloom, gamma, temperature, saturation and NTSC artifacts, per system and per game, with Reset to Preset. Details: `docs/koko-mode-s.md`, section 4.
+
+### Known issues
+
+- **Fast Forward sound can be silent** although Fast Forward Sound shows On. The cause is unknown. Turning the row Off and On again fixed it the one time it was looked at. The Debug Log writes one `FF audio summary` line after each Fast Forward; please send it if it happens.
+- A ROM renamed on the PC is a new game: it starts with an empty save, and the save stays under the old name. Rename the file back to get it.
+- The same file name on Game Boy and Game Boy Advance (or NES and Disk System) is one save until one of the two is started on the device.
+- A save state much smaller than an unfinished one on the server does not replace it, and the game shows only under States Left Alone.
+- The questions about two saves do not always name the other device, and show the server's time.
+- Needs You (ROM Sync) has no "leave it like this".
+- A label already marked "no label" by the old interrupted-download fault stays marked: use Rescrape label or Redo All Labels.
+- Set Up From Server: B on a finished ROM Folder page goes back to the server form; pick the folder again to go on.
+- No sync speed-up has been measured.
+- Narrower cases are listed in `docs/save-names.md`, `docs/cloud-saves.md` (12.4), `docs/rom-sync.md` (D11) and `docs/round-b-spec/REVIEW-sync.md`.
 
 ### Going back to 3.2.0
 
