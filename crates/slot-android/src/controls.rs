@@ -186,7 +186,24 @@ pub struct Controls {
     /// When each controller last pressed a button in a menu. Not saved.
     #[serde(skip)]
     pub menu_presses: MenuPresses,
+    /// The handheld's own controls sent C or Z once: it really has them.
+    /// Android's word alone is not enough to move the Mega Drive buttons
+    /// (as with L3 / R3, a pad can claim keys it doesn't have).
+    #[serde(default)]
+    pub builtin_cz: bool,
+    /// Whether the controller on each port is a six-button pad. Not saved.
+    #[serde(skip)]
+    pub six: SixPorts,
 }
+
+/// Like MenuPresses: moment-to-moment state, never part of equality.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SixPorts(pub [bool; PORTS]);
+
+impl PartialEq for SixPorts {
+    fn eq(&self, _: &Self) -> bool { true }
+}
+impl Eq for SixPorts {}
 
 /// How long Port 1's controller keeps Port 1 after its own last menu press:
 /// one handheld Android lists as two controllers (the Thor's "Xbox" pad and
@@ -217,6 +234,7 @@ impl Default for Controls {
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
             builtin_sticks: false, menu_swap_ab: false, follow_menu_pad: true,
             ports_repaired: PORTS_REPAIR_VERSION, menu_presses: MenuPresses::default(),
+            builtin_cz: false, six: SixPorts::default(),
         }
     }
 }
@@ -724,7 +742,10 @@ impl XyRole {
 pub enum ShoulderRole { ScreenSize, States, TurboAB, AB, Palette, Shader, Off,
     /// L1 Rewind and R1 Fast Forward (held), and L2 / R2 take the screen
     /// size instead: the two pairs swapped (Andrew, 2026-11-26).
-    Rewind }
+    Rewind,
+    /// C / Z row only, on consoles with shoulder buttons: C and Z are the
+    /// right and left triggers a fighting game puts its heavy attacks on.
+    Triggers }
 
 impl ShoulderRole {
     pub fn label(self) -> &'static str {
@@ -737,19 +758,27 @@ impl ShoulderRole {
             ShoulderRole::Shader => "Shader - / +",
             ShoulderRole::Off => "None",
             ShoulderRole::Rewind => "Rewind / Fast Forward",
+            ShoulderRole::Triggers => "Shoulders",
         }
     }
 
     /// The C / Z row's label: C saves and Z loads, so Load / Save reads
     /// Save / Load there. The first half is still C's.
-    pub fn cz_label(self) -> &'static str {
-        match self { ShoulderRole::States => "Save / Load", other => other.label() }
+    pub fn cz_label(self, system: &str) -> &'static str {
+        match self {
+            ShoulderRole::States => "Save / Load",
+            ShoulderRole::Triggers => if system == "psx" { "R2 / R1" } else { "R / L" },
+            other => other.label(),
+        }
     }
 
     /// The C / Z row's choices: L1 / R1's, but Rewind, which only L1 / R1
     /// can take.
     pub fn cz_choices(system: &str, port: usize) -> Vec<ShoulderRole> {
-        Self::choices(system, port).iter().copied().filter(|r| *r != ShoulderRole::Rewind).collect()
+        // A PlayStation game takes no slot. shortcuts on C / Z.
+        if system == "psx" { return vec![ShoulderRole::Triggers, ShoulderRole::Off]; }
+        let others = Self::choices(system, port).iter().copied().filter(|r| *r != ShoulderRole::Rewind);
+        cz_triggers(system).then_some(ShoulderRole::Triggers).into_iter().chain(others).collect()
     }
 
     /// slot.'s own shortcuts are Port 1's: the second player only gets buttons.
@@ -765,9 +794,21 @@ impl ShoulderRole {
 pub fn spare_xy(system: &str) -> bool { matches!(system, "gba" | "gb" | "gbc" | "nes" | "tgcd" | "ngp") }
 pub fn spare_shoulders(system: &str) -> bool { matches!(system, "gb" | "gbc" | "nes" | "tgcd" | "neogeo" | "ngp") }
 
-/// C / Z row: not where the console's pad has C and Z (Mega Drive), nor on
-/// the PlayStation, whose L3 / R3 take their bits.
-pub fn spare_cz(system: &str) -> bool { SYSTEMS.contains(&system) && !matches!(system, "md" | "psx") }
+/// C / Z row: not where the console's pad has C and Z itself (Mega Drive).
+pub fn spare_cz(system: &str) -> bool { SYSTEMS.contains(&system) && system != "md" }
+
+/// Consoles with shoulder buttons, where Z and C default to them: Z (top
+/// row) is the heavy punch button and C (bottom row) the heavy kick button.
+pub fn cz_triggers(system: &str) -> bool { matches!(system, "gba" | "snes" | "psx") }
+
+/// A six-button pad's own Mega Drive buttons.
+fn six_button_md(name: &str) -> Option<u16> {
+    Some(match name {
+        "A" => bit::A, "B" => bit::B, "C" => bit::C,
+        "X" => bit::X, "Y" => bit::Y, "Z" => bit::Z,
+        _ => return None,
+    })
+}
 
 /// One port's choices at one level. Only what was changed there is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -890,7 +931,27 @@ impl Controls {
         if let Some(slot) = own { return (slot, true); }
         let below = self.levels(scope, port).into_iter()
             .find_map(|level| level.binds.get(button.name).copied());
-        (below.unwrap_or(button.slot), false)
+        (below.unwrap_or_else(|| self.default_bind(scope, port, button)), false)
+    }
+
+    /// What plays `button` when no level chose: a six-button pad's Mega
+    /// Drive buttons are its own, unless a level gave that key to another
+    /// console button, which keeps it.
+    fn default_bind(&self, scope: &Scope, port: usize, button: ConsoleButton) -> u16 {
+        if scope.system() != "md" || !self.six.0[port] { return button.slot; }
+        let Some(six) = six_button_md(button.name) else { return button.slot };
+        // Each console button's choice, the most precise level first.
+        let chosen = |name: &str| self.levels(scope, port).into_iter()
+            .find_map(|level| level.binds.get(name).copied());
+        let others: Vec<&ConsoleButton> = console_buttons("md").iter()
+            .filter(|b| b.name != button.name).collect();
+        let taken = |slot: u16| others.iter().any(|b| chosen(b.name) == Some(slot));
+        // Another untouched button's own six-button key is not a fallback.
+        let spoken_for = |slot: u16| others.iter()
+            .any(|b| chosen(b.name).is_none() && six_button_md(b.name) == Some(slot));
+        if !taken(six) { six }
+        else if !taken(button.slot) && !spoken_for(button.slot) { button.slot }
+        else { 0 }
     }
 
     /// Console button `index` <- slot.'s button `slot`. A console button
@@ -935,13 +996,15 @@ impl Controls {
         (if fits { role } else { default }, false)
     }
 
-    /// C / Z: None until a page chooses.
+    /// C / Z: the shoulder buttons where the console has them, else None,
+    /// until a page chooses.
     pub fn cz(&self, scope: &Scope, port: usize) -> (ShoulderRole, bool) {
         let choices = ShoulderRole::cz_choices(scope.system(), port);
         let fit = |role| if choices.contains(&role) { role } else { ShoulderRole::Off };
         if let Some(role) = self.layout(scope).and_then(|l| l.ports[port].cz) { return (fit(role), true); }
         let below = self.levels(scope, port).into_iter().find_map(|level| level.cz);
-        (below.map_or(ShoulderRole::Off, fit), false)
+        let default = if cz_triggers(scope.system()) { ShoulderRole::Triggers } else { ShoulderRole::Off };
+        (below.map_or(default, fit), false)
     }
 
     pub fn cycle_cz(&mut self, scope: &Scope, port: usize, right: bool) {
@@ -988,7 +1051,7 @@ impl Controls {
             None => Scope::System(system),
         };
         let buttons = console_buttons(system);
-        let pairs: Vec<(u16, u16)> = (0..buttons.len())
+        let mut pairs: Vec<(u16, u16)> = (0..buttons.len())
             .map(|i| (self.bind(&scope, port, i).0, buttons[i].core))
             .filter(|&(slot, _)| slot != 0)
             .collect();
@@ -997,9 +1060,19 @@ impl Controls {
             .then(|| self.xy(&scope, port, default_xy).0);
         let shoulders = (spare_shoulders(system) && !used(bit::L | bit::R))
             .then(|| self.shoulders(&scope, port).0);
-        let cz = (spare_cz(system) && !used(bit::C | bit::Z))
-            .then(|| self.cz(&scope, port).0)
-            .filter(|role| *role != ShoulderRole::Off);
+        // A shortcut takes C and Z together; as shoulders, the one the player
+        // did not map elsewhere keeps working.
+        let cz = spare_cz(system).then(|| self.cz(&scope, port).0)
+            .filter(|role| *role != ShoulderRole::Off)
+            .filter(|role| if *role == ShoulderRole::Triggers { !(used(bit::C) && used(bit::Z)) }
+                else { !used(bit::C | bit::Z) });
+        // SNES and GBA: Z and C are a second L and R. A PlayStation's are
+        // turned into R1 / R2 as the keys arrive (their bits are L3 / R3).
+        if cz == Some(ShoulderRole::Triggers) && system != "psx" {
+            let free: Vec<(u16, u16)> = [(bit::Z, bit::L), (bit::C, bit::R)].into_iter()
+                .filter(|&(from, _)| !pairs.iter().any(|&(slot, _)| slot == from)).collect();
+            pairs.extend(free);
+        }
         Resolved { pairs, xy, shoulders, cz }
     }
 }
@@ -2260,7 +2333,7 @@ mod tests {
         assert_eq!(pad.bind(index("Z")), Some(101));
         let snes = Scope::System("snes");
         assert_eq!(old.shoulders(&snes, 0).0, ShoulderRole::States);
-        assert_eq!(old.cz(&snes, 0), (ShoulderRole::Off, false));
+        assert_eq!(old.cz(&snes, 0), (ShoulderRole::Triggers, false));
     }
 
     #[test]
@@ -2268,7 +2341,7 @@ mod tests {
         let mut controls = Controls::default();
         let scope = Scope::System("md");
         let index = |name: &str| console_buttons("md").iter().position(|b| b.name == name).unwrap();
-        // Defaults unchanged: C is played by A, Z by R1.
+        // A four-button pad's defaults: C is played by A, Z by R1.
         assert_eq!(controls.bind(&scope, 0, index("C")), (bit::A, false));
         assert_eq!(controls.bind(&scope, 0, index("Z")), (bit::R, false));
         controls.map_console(&scope, 0, index("C"), bit::C);
@@ -2277,7 +2350,7 @@ mod tests {
         assert_eq!(resolved.apply(bit::C, 0), bit::A);
         assert_eq!(resolved.apply(bit::Z, 0), bit::R);
         for system in SYSTEMS {
-            if system == "psx" { continue; }
+            if cz_triggers(system) { continue; }
             let plain = Controls::default().resolve(system, None, 0, XyRole::BA);
             assert_eq!(plain.apply(bit::C | bit::Z, 0), 0, "{system}");
         }
@@ -2287,7 +2360,7 @@ mod tests {
     fn c_and_z_take_a_role_only_where_spare_and_shown_with_the_pad() {
         use ShoulderRole::*;
         assert!(layout_rows("gb", true).contains(&LayoutRow::Cz));
-        for (system, six) in [("gb", false), ("md", true), ("psx", true)] {
+        for (system, six) in [("gb", false), ("md", true)] {
             assert!(!layout_rows(system, six).contains(&LayoutRow::Cz), "{system}");
         }
         let mut controls = Controls::default();
@@ -2297,7 +2370,7 @@ mod tests {
             controls.cycle_cz(&snes, 0, true);
             seen.push(controls.cz(&snes, 0).0);
         }
-        assert_eq!(seen, [ScreenSize, States, TurboAB, AB, Shader, Off]);
+        assert_eq!(seen, [ScreenSize, States, TurboAB, AB, Shader, Off, Triggers]);
         controls.layout_mut(&snes).ports[0].cz = Some(AB);
         let layout = controls.resolve("snes", None, 0, XyRole::BA);
         assert_eq!((layout.apply(bit::C, 3), layout.apply(bit::Z, 3)), (bit::A, bit::B));
@@ -2306,6 +2379,76 @@ mod tests {
         assert_eq!((layout.cz, layout.apply(bit::C | bit::Z, 0)), (Some(States), 0));
         controls.map_console(&snes, 0, 4, bit::C);
         assert_eq!(controls.resolve("snes", None, 0, XyRole::BA).cz, None);
+    }
+
+    #[test]
+    fn a_six_button_pads_mega_drive_buttons_are_its_own() {
+        let mut controls = Controls::default();
+        controls.six = SixPorts([true, false]);
+        let resolved = controls.resolve("md", None, 0, XyRole::BA);
+        // pad button -> the Mega Drive button's joypad bit
+        for (pad, core) in [(bit::A, bit::Y), (bit::B, bit::B), (bit::C, bit::A),
+            (bit::X, bit::L), (bit::Y, bit::X), (bit::Z, bit::R)] {
+            assert_eq!(resolved.apply(pad, 0), core);
+        }
+        // Port 2 has a four-button pad.
+        assert_eq!(controls.resolve("md", None, 1, XyRole::BA).apply(bit::A, 0), bit::A);
+        // A button the player mapped keeps its key; nothing plays twice.
+        let scope = Scope::System("md");
+        controls.systems.entry("md".into()).or_default().ports[0].binds.insert("A".into(), bit::C);
+        let index = |name: &str| console_buttons("md").iter().position(|b| b.name == name).unwrap();
+        assert_eq!(controls.bind(&scope, 0, index("C")).0, bit::A);
+    }
+
+    #[test]
+    fn a_partly_mapped_six_button_pad_never_plays_two_buttons_at_once() {
+        let names = ["A", "B", "C", "X", "Y", "Z"];
+        let keys = [bit::A, bit::B, bit::C, bit::X, bit::Y, bit::Z, bit::L, bit::R];
+        let scope = Scope::System("md");
+        let index = |name: &str| console_buttons("md").iter().position(|b| b.name == name).unwrap();
+        // Every single map a player can have made before (four-button
+        // defaults) or after the pad was known to have six.
+        for made_as_six in [false, true] {
+            for name in names {
+                for key in keys {
+                    let mut controls = Controls::default();
+                    controls.six = SixPorts([made_as_six, false]);
+                    controls.map_console(&scope, 0, index(name), key);
+                    controls.six = SixPorts([true, false]);
+                    let pairs = controls.resolve("md", None, 0, XyRole::BA).pairs;
+                    for (i, &(slot, _)) in pairs.iter().enumerate() {
+                        assert!(!pairs[..i].iter().any(|&(other, _)| other == slot),
+                            "{name} <- {key:#x}, six {made_as_six}: {slot:#x} twice");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mapping_one_of_c_and_z_leaves_the_other_a_shoulder() {
+        let mut controls = Controls::default();
+        controls.map_console(&Scope::System("snes"), 0, 4, bit::C);
+        let resolved = controls.resolve("snes", None, 0, XyRole::BA);
+        assert_eq!(resolved.apply(bit::Z, 0), bit::L);
+        assert_eq!(resolved.apply(bit::C, 0), bit::A);
+    }
+
+    #[test]
+    fn z_and_c_are_the_heavy_punch_and_kick_shoulders() {
+        let controls = Controls::default();
+        for system in ["snes", "gba"] {
+            let resolved = controls.resolve(system, None, 0, XyRole::BA);
+            assert_eq!((resolved.apply(bit::Z, 0), resolved.apply(bit::C, 0)), (bit::L, bit::R));
+            assert_eq!((resolved.apply(bit::L, 0), resolved.apply(bit::R, 0)), (bit::L, bit::R));
+        }
+        let psx = Scope::System("psx");
+        assert_eq!(controls.cz(&psx, 0).0, ShoulderRole::Triggers);
+        assert_eq!(ShoulderRole::Triggers.cz_label("psx"), "R2 / R1");
+        assert!(layout_rows("psx", true).contains(&LayoutRow::Cz));
+        for system in ["gb", "nes", "neogeo"] {
+            assert_eq!(controls.resolve(system, None, 0, XyRole::BA).cz, None, "{system}");
+        }
     }
 
     #[test]

@@ -79,3 +79,17 @@ On a cart in the shelf, SELECT opens the board / core picker. Its keys (names ar
 | L1 | delete this game from this device, after a question (3.3.0; every shelf) | Delete |
 
 L1 only asks here: on the shelf itself L1 / R1 still change the system. The second row of hints (X, Y, R1) is new; X and Y worked before but nothing said so. R1 was unused in this screen. Details and layout: `docs/select-screen-prompts.md`.
+
+## 3.3.1: six-button pads (C and Z)
+
+### 1. Plain
+On a pad with six face buttons, Mega Drive games use all six as labelled. On SNES, GBA and PlayStation the two extra buttons are a second set of shoulder buttons: Z (top row) is the heavy punch, C (bottom row) the heavy kick. Nothing needs setting up, except that the built-in pad has to press C or Z once before the Mega Drive layout changes.
+
+### 2. Engineer
+These are defaults computed when the layout is resolved, not saved settings, so anything chosen on a Controls page wins. Android can report buttons a pad does not physically have; because a wrong Mega Drive default would leave C unplayable, the built-in pad must actually send C or Z once. The shoulder aliases only add inputs, so they need no such check. The face buttons are unchanged: top row plays the game's punches and bottom row its kicks, in the order medium, light on SNES and PlayStation; swap X/Y and A/B in Game Controls for light, medium, heavy.
+
+### 3. Deep technical
+- `Controls::default_bind` (md): pad bits A, B, C, X, Y, Z (keys 96-101); explicit binds win, and a fallback is never another untouched button's key.
+- `Controls.six` (per port, not saved) from `Engine::refresh_six`; `builtin_cz` (saved) is set by the first C or Z key from the built-in controls.
+- `ShoulderRole::Triggers`: SNES/GBA add pairs Z->L, C->R. PlayStation cannot: slot's C/Z bits are L3/R3 there, so `Engine::port_mask` turns keys 101/98 into R1/R2 as they arrive; R1/R2 remaps therefore move Z/C too, and releasing Z while the real R1 is held releases R1.
+- Known and older: PlayStation L3/R3 are dropped by the Controls layouts (no console button plays them).

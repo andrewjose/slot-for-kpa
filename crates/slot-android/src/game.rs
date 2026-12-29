@@ -1521,8 +1521,10 @@ impl GameSession {
     }
 
     /// Port 1's C / Z role (as L1 / R1's).
-    pub fn cz_role(&self) -> Option<crate::controls::ShoulderRole> {
-        self.layouts[0].as_ref().and_then(|layout| layout.cz)
+    pub fn cz_role(&self) -> Option<crate::controls::ShoulderRole> { self.cz_role_on(0) }
+
+    pub fn cz_role_on(&self, port: usize) -> Option<crate::controls::ShoulderRole> {
+        self.layouts[port].as_ref().and_then(|layout| layout.cz)
     }
 
     /// slot.'s buttons on `port` as the core reads them on `frame`.

@@ -2,6 +2,14 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.3.1-test1 (not released)
+
+Six-button pads (C and Z) work without setup.
+
+- **Mega Drive:** the game's A, B, C, X, Y and Z are the pad's own. On the handheld's own controls this starts once C or Z has been pressed one time.
+- **SNES, GBA, PlayStation:** Z is the heavy punch shoulder (L, L, R1) and C the heavy kick shoulder (R, R, R2). The C / Z row in Controls can change or turn this off.
+- A choice you already made in Controls is kept.
+
 ## v3.3.0 (2026-12-28)
 
 One save per file name, the same Polaroid slots on every device, and Set Up From Server. The owner playtested and approved this release; the items below were not each checked separately on a device. Overview at three levels: `docs/release-3.3.0.md`. Things to try: `docs/round-b-spec/PLAYTEST.txt`.

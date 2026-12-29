@@ -1660,6 +1660,8 @@ struct Engine {
     buttons2: u16,
     unseen2: u16,
     held_releases2: u16,
+    /// What Port 2's C and Z pressed, for their release.
+    cz_pressed2: [u16; 2],
     controls_listen: Option<crate::controls::Listen>,
     controls_faces: std::collections::HashMap<String, (slot_gfx::TexId, u32, u32)>,
     controls_spare_faces: Vec<slot_gfx::TexId>,
@@ -2462,6 +2464,7 @@ impl Engine {
             buttons2: 0,
             unseen2: 0,
             held_releases2: 0,
+            cz_pressed2: [0; 2],
             controls_listen: None,
             controls_faces: Default::default(),
             controls_spare_faces: Vec::new(),
@@ -4947,7 +4950,7 @@ impl Engine {
                             return;
                         }
                     }
-                    let mask = game_controls(code, disc);
+                    let mask = self.port_mask(0, code, disc);
                     if pressed {
                         self.buttons |= mask;
                         self.unseen_presses |= mask;

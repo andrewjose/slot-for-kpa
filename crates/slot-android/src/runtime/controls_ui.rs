@@ -83,6 +83,7 @@ impl Engine {
 
     pub(super) fn persist_controls(&mut self) {
         self.controls_rev = self.controls_rev.wrapping_add(1);
+        self.refresh_six();
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = self.controls.save(root) {
                 set_error_message(text::controls(), &error);
@@ -227,7 +228,7 @@ impl Engine {
         // A Hotkey Button that is also a game button: its own joypad bit, 0
         // for L3 / R3, which stay slot.'s as a Hotkey Button.
         let mask = if matches!(button, 106 | 107) { 0 }
-            else { super::game_controls(button, self.controls.hotkeys.disc) };
+            else { self.port_mask(0, button, self.controls.hotkeys.disc) };
         if !pressed {
             if let Some(action) = self.hk_releases.remove(&code) {
                 self.run_hotkey(action, false);
@@ -342,6 +343,34 @@ impl Engine {
     /// Controls offer a C / Z row.
     pub(super) fn six_buttons(&self) -> bool { self.pad_devices.iter().any(|d| d.cz) }
 
+    /// Which ports hold a six-button pad: their Mega Drive buttons default
+    /// to the pad's own. The handheld's own controls count once C or Z has
+    /// been pressed on them.
+    pub(super) fn refresh_six(&mut self) {
+        let six = controls::SixPorts([0, 1].map(|port| self.controls.on_port(port).is_some_and(|fp| {
+            (fp != BUILTIN || self.controls.builtin_cz)
+                && self.pad_devices.iter().any(|d| d.fp == fp && d.cz)
+        })));
+        if six.0 != self.controls.six.0 {
+            self.controls.six = six;
+            self.controls_rev = self.controls_rev.wrapping_add(1);
+        }
+    }
+
+    /// The joypad bits of a key slot. reads as `slot`, for `port`. A
+    /// PlayStation game's Z and C are its R1 and R2 where Controls says so:
+    /// they can't travel as their own bits, which are L3's and R3's there.
+    pub(super) fn port_mask(&self, port: usize, slot: i32, disc: bool) -> u16 {
+        let triggers = disc && matches!(slot, 98 | 101)
+            && self.game.as_ref().and_then(|game| game.cz_role_on(port))
+                == Some(controls::ShoulderRole::Triggers);
+        match slot {
+            98 if triggers => ButtonMask::R2,
+            101 if triggers => ButtonMask::R,
+            _ => super::game_controls(slot, disc),
+        }
+    }
+
     /// A key from one of Android's input devices.
     pub(super) fn pad_key(&mut self, device: i32, code: i32, pressed: bool, stick: bool) {
         let held = if stick { code | STICK_KEY } else { code };
@@ -367,6 +396,10 @@ impl Engine {
         if fp == BUILTIN && !stick && matches!(code, 106 | 107) && !self.controls.builtin_sticks {
             self.controls.builtin_sticks = true;
             self.refresh_sticks();
+            self.persist_controls();
+        }
+        if fp == BUILTIN && !stick && matches!(code, 98 | 101) && !self.controls.builtin_cz {
+            self.controls.builtin_cz = true;
             self.persist_controls();
         }
         if self.controls_listen.is_some() {
@@ -525,7 +558,14 @@ impl Engine {
                 let slot = self.controls.slot_code(fp, code, false)
                     .map_or(0, |slot| super::game_controls(slot, platform == Platform::Psx));
                 if slot == 0 {
-                    notify(Notice::problem("This button can't be used in games"));
+                    if platform == Platform::Psx && self.controls.slot_code(fp, code, false)
+                        .is_some_and(|slot| matches!(slot, 98 | 101))
+                    {
+                        notify(Notice::problem("C and Z are R2 and R1 here")
+                            .hint("Use the C / Z row"));
+                    } else {
+                        notify(Notice::problem("This button can't be used in games"));
+                    }
                     return;
                 }
                 let scope = self.layout_scope(platform, game);
@@ -582,14 +622,19 @@ impl Engine {
     }
 
     fn press_port2(&mut self, slot: i32) {
-        let mask = super::game_controls(slot, self.current_cart_platform() == Platform::Psx);
+        let mask = self.port_mask(1, slot, self.current_cart_platform() == Platform::Psx);
+        if matches!(slot, 98 | 101) { self.cz_pressed2[usize::from(slot == 101)] = mask; }
         self.buttons2 |= mask;
         self.unseen2 |= mask;
         self.held_releases2 &= !mask;
     }
 
     fn release_port2(&mut self, slot: i32) {
-        let mask = super::game_controls(slot, self.current_cart_platform() == Platform::Psx);
+        let mask = if matches!(slot, 98 | 101) {
+            std::mem::take(&mut self.cz_pressed2[usize::from(slot == 101)])
+        } else {
+            self.port_mask(1, slot, self.current_cart_platform() == Platform::Psx)
+        };
         if self.unseen2 & mask != 0 { self.held_releases2 |= mask; }
         else { self.buttons2 &= !mask; }
     }
@@ -611,6 +656,7 @@ impl Engine {
         let moment = self.controls_moment();
         self.pad_devices = devices;
         self.refresh_sticks();
+        self.refresh_six();
         for device in gone {
             for sink in self.pad_held.drop_device(device.id) {
                 match sink {
@@ -915,7 +961,7 @@ impl Engine {
                     }
                     LayoutRow::Cz => {
                         let (role, own) = self.controls.cz(&scope, port);
-                        dim(line("C / Z", role.cz_label().into(), true), own)
+                        dim(line("C / Z", role.cz_label(system).into(), true), own)
                     }
                     LayoutRow::Shoulders => {
                         let (role, own) = self.controls.shoulders(&scope, port);

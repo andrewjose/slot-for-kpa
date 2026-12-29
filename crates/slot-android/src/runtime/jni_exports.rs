@@ -424,6 +424,7 @@ fn draw_frame(
                         engine.pad_devices = devices;
                         engine.builtin_seen = builtin_seen;
                         engine.refresh_sticks();
+                        engine.refresh_six();
                     }
                     if let Some((active, uris)) = selected_uris {
                         engine.active = restore_shelf_focus(&mut engine.shelves, active, &uris);
