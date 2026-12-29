@@ -49,6 +49,7 @@ Everything you love about the original slot., now on Android handhelds — with 
 - **RetroArch save compatibility** — Share SRAM saves, RTC data and compatible save states with RetroArch, using the same folders and matching emulation cores.
 - **Share Core Saves** — Switch any game to its other core and keep your in-game save, on every system.
 - **Syncthing-friendly** — Keep your saves synchronized across devices by sharing your RetroArch save and state folders.
+- **Version 3.3.1-test1** (test build, not released) — six-button pads (C and Z) work without setup: [docs/controls.md](docs/controls.md), section "3.3.1"; [changelog](CHANGELOG.md).
 - **Version 3.3.0** — what changed, at three levels (plain, engineer, deep): [docs/release-3.3.0.md](docs/release-3.3.0.md); [release notes](docs/release-notes-3.3.0.md), [changelog](CHANGELOG.md).
 - **Set Up From Server** — a new device: server, ROM folder, the games you have saves for, then play. See [docs/guided-setup.md](docs/guided-setup.md) (plain, engineer and deep levels).
 - **One save per file name** — a game's save, resume point and Polaroids go by its ROM's file name wherever the file is; identical copies show once. See [docs/save-names.md](docs/save-names.md) (plain, engineer and deep levels).
@@ -124,6 +125,8 @@ The menus and messages of this fork are described in [docs/menus.md](docs/menus.
 A controller no longer loses Player 1 after a library rescan; see [docs/controller-list-fix.md](docs/controller-list-fix.md) (plain, engineer and deep levels).
 
 Each system has its own layout in **START → Settings → Systems → [system] → Controls**: which button plays each console button, and what X / Y and L1 / R1 do on consoles without them. In a game, **Settings → Controls** changes it for that game only.
+
+**Six-button pads** (from 3.3.1-test1): Mega Drive uses the pad's own A B C X Y Z (on the handheld's own controls, after C or Z has been pressed once). On Super Nintendo, GBA and PlayStation, Z and C are the heavy punch and heavy kick shoulders (L / R, L / R, R1 / R2). The **C / Z** row changes or turns this off.
 
 ### Carousel
 
