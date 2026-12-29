@@ -1,5 +1,10 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## 2026-12-28 3.3.1-test1 six-button pads (branch feat/six-button-default, not released)
+- STATE: 6236fdb on int/round-b; Checks 52427911976 and Test APK 52427908745 green; 746 host tests pass; review findings fixed (not re-reviewed). Not run on a device.
+- Personal APK md5 44f82a3d8057a34168329fc84d05e7f3 in E:\Projects\slot-for-kpa\slot AJ 3.3.1-test1 - six-button pads (personal) (PLAYTEST.txt). Made from draft release testdraft-6btn-r118 (branch test/six-button-draft, never merge).
+- NEXT: Andrew playtests; merge and release only on his word. Seen, not fixed: PSX L3/R3 are dropped by Controls layouts. Archive (.7z) support is launchpad to-do t-20261229-002.
+
 ## 3.3.0 RELEASED (2026-12-28)
 
 **State.** GitHub release `v3.3.0` = commit `e5c5379e` (branch `int/round-b` and `build/test-apk-v2.2.2`), versionCode 3116000,
