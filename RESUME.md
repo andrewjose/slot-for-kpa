@@ -1,9 +1,11 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
-## 3.3.1 release (2026-12-30): int/round-b
-- Owner approved the release of 3.3.1-test2 (six-button pads, hidden shelves, APPS shelf). Six-button pads passed the owner's RP Classic check; the other two were not checked separately on a device.
-- int/round-b fast-forwarded to feat/hide-systems-app-shelf 0f74f1d5, then the release commit (versionName 3.3.1, CHANGELOG, docs/release-3.3.1.md, docs/release-notes-3.3.1.md, README).
-- NEXT: Checks (workflow 398811044) on int/round-b green, then ONE fast-forward push to build/test-apk-v2.2.2 (publishes v3.3.1), verify assets, personal APK on the PC (E:\Projects\slot-for-kpa\HANDOFF.md).
+## 3.3.1 RELEASED (2026-12-30)
+- GitHub release `v3.3.1` = commit `2e0ff314` (`int/round-b` and `build/test-apk-v2.2.2`), versionCode 3120000, Checks run 52884379364, Test APK run 52885769755 (run 120).
+- Asset `slot-aj-3.3.1-arm64.apk` md5 `6c054d0bad6aa6e2142be74c5c5db84e`, signer SHA-256 `d14befdc...`.
+- Six-button pads passed the owner's RP Classic check; hidden shelves and the APPS shelf were not checked separately on a device.
+- Open: the release body on GitHub is CI's commit list; `docs/release-notes-3.3.1.md` is the written text.
+- Next change: branch from `int/round-b`, bump `versionName`; a push to `build/test-apk*` publishes (only on the owner's word).
 
 ## 2026-12-30 3.3.1: hide systems + APPS shelf (branch feat/hide-systems-app-shelf, from feat/six-button-default)
 - 3.3.1-test1 controls passed the owner's RP Classic check. Ship six-button pads together with the two features (one release, on the owner's word).
