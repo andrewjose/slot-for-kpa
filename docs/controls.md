@@ -80,6 +80,17 @@ On a cart in the shelf, SELECT opens the board / core picker. Its keys (names ar
 
 L1 only asks here: on the shelf itself L1 / R1 still change the system. The second row of hints (X, Y, R1) is new; X and Y worked before but nothing said so. R1 was unused in this screen. Details and layout: `docs/select-screen-prompts.md`.
 
+## 3.3.1-test2: the Apps shelf and hidden shelves
+
+| Where | Button | Action |
+|---|---|---|
+| Apps | X | put the selected app on the shelf's APPS rack, or take it off (footer: X SHELF) |
+| Shelf, on an app | A | open the app |
+| Shelf, on an app | X, Y, SELECT | nothing: the case shakes (they are for games) |
+| Settings > Interface > Shelves | Left, Right or A | show or hide that system |
+
+On a narrow screen the Apps footer closes up, then drops the arrows hint, then shrinks. Details: [hide-systems-app-shelf.md](hide-systems-app-shelf.md).
+
 ## 3.3.1: six-button pads (C and Z)
 
 ### 1. Plain

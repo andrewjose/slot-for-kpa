@@ -49,6 +49,7 @@ Everything you love about the original slot., now on Android handhelds — with 
 - **RetroArch save compatibility** — Share SRAM saves, RTC data and compatible save states with RetroArch, using the same folders and matching emulation cores.
 - **Share Core Saves** — Switch any game to its other core and keep your in-game save, on every system.
 - **Syncthing-friendly** — Keep your saves synchronized across devices by sharing your RetroArch save and state folders.
+- **Hide shelves, add an APPS shelf** (version 3.3.1-test2, not released) — hide any system's shelf on this device, and put chosen Android apps on a shelf of their own: [docs/hide-systems-app-shelf.md](docs/hide-systems-app-shelf.md) (plain, engineer and deep levels).
 - **Version 3.3.1-test1** (test build, not released) — six-button pads (C and Z) work without setup: [docs/controls.md](docs/controls.md), section "3.3.1"; [changelog](CHANGELOG.md).
 - **Version 3.3.0** — what changed, at three levels (plain, engineer, deep): [docs/release-3.3.0.md](docs/release-3.3.0.md); [release notes](docs/release-notes-3.3.0.md), [changelog](CHANGELOG.md).
 - **Set Up From Server** — a new device: server, ROM folder, the games you have saves for, then play. See [docs/guided-setup.md](docs/guided-setup.md) (plain, engineer and deep levels).
@@ -134,7 +135,7 @@ Each system has its own layout in **START → Settings → Systems → [system] 
 |---|---|
 | <kbd>←</kbd> / <kbd>→</kbd> | Browse cartridges |
 | <kbd>↑</kbd> / <kbd>↓</kbd> | Jump to the next or previous letter |
-| <kbd>L1</kbd> / <kbd>R1</kbd> | Switch shelves: GBA, GB, GBC, NES, SNES, Mega Drive, Recents and Favorites |
+| <kbd>L1</kbd> / <kbd>R1</kbd> | Switch shelves: one per system, then Recents, Favorites and Apps (empty and hidden shelves are skipped) |
 | <img src=".github/resources/konkr-slot-keycap-v3.svg" alt="slot. button" height="24" align="middle" /> / <kbd>A</kbd> | Insert a cartridge and resume |
 | Hold <img src=".github/resources/konkr-slot-keycap-v3.svg" alt="slot. button" height="24" align="middle" /> / <kbd>A</kbd> | Start a game fresh |
 | <kbd>Y</kbd> | Add or remove a favorite |

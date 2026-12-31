@@ -2,6 +2,14 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.3.1-test2 (not released)
+
+Hide the shelves you don't want, and put Android apps on a shelf of their own.
+
+- **Hide a system:** START → Settings → Interface → Shelves. Its games also leave Recents and Favorites on this device. No file is touched, and showing it again brings everything back.
+- **APPS shelf:** press X on an app in Apps (X SHELF). Marked apps appear on one APPS shelf, after Favorites, each as its icon on a square case. A opens it.
+- Overview at three levels: [docs/hide-systems-app-shelf.md](docs/hide-systems-app-shelf.md).
+
 ## v3.3.1-test1 (not released)
 
 Six-button pads (C and Z) work without setup.

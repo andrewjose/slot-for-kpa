@@ -10,6 +10,7 @@
 - Step 2 done (hide systems): Settings `hidden_systems`, Settings > Interface > Shelves (runtime/shelves.rs), hidden racks emptied into Engine.hidden_carts, "ALL SYSTEMS HIDDEN" screen; tests in runtime/shelf_feature_tests.rs.
 - Steps 3 and 4 done (APPS shelf, one commit): apps.rs reads konkr-apps-shelf.json, nativeAppsChanged sets a flag (not an input event: nativeResetInput empties that queue), had_library guards saved focus, A hands off "APP\n<component>", X/Y/SELECT shake.
 - Step 5 done: Kotlin (AppShelf.kt + AppShelfTest, X mark in AppsActivity with a fitted footer, APP handoff in MainActivity before the PPSSPP branch), versionName 3.3.1-test2. Not compiled locally (no Android SDK): CI Checks does it.
+- Docs done: CHANGELOG, README, docs/controls.md, docs/hide-systems-app-shelf.md (three levels). Next: CI Checks (workflow 398811044) on the branch, then report; no test APK yet. Device checks outstanding: all of it.
 
 ## 2026-12-28 3.3.1-test1 six-button pads (branch feat/six-button-default, not released)
 - STATE: 6236fdb on int/round-b; Checks 52427911976 and Test APK 52427908745 green; 746 host tests pass; review findings fixed (not re-reviewed). Not run on a device.
