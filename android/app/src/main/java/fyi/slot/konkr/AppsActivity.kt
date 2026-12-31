@@ -88,6 +88,8 @@ class AppsActivity : Activity() {
     private var entries: List<Entry> = lastEntries
     // Starred apps (Y), keyed by Entry.key; loaded in onCreate.
     private var favorites: Set<String> = emptySet()
+    // Apps marked for the shelf's APPS rack (X), keyed the same way.
+    private var shelved: Set<String> = emptySet()
 
     private fun ordered(list: List<Entry>): List<Entry> =
         AppFavorites.order(list, favorites, { it.key }, { it.label })
@@ -145,6 +147,7 @@ class AppsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         favorites = AppFavorites.load(this)
+        shelved = AppShelf.marks(this)
         entries = ordered(entries)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (
@@ -256,10 +259,13 @@ class AppsActivity : Activity() {
                 tile.title.text = entry.label
                 tile.title.setCompoundDrawablesRelativeWithIntrinsicBounds(
                     if (entry.key in favorites) StarDrawable(Color.rgb(240, 200, 80), dp(11)) else null,
-                    null, null, null)
+                    null,
+                    if (entry.key in shelved) ShelfDrawable(SlotUi.ink, dp(11)) else null,
+                    null)
                 tile.title.compoundDrawablePadding = dp(3)
-                root.contentDescription =
-                    if (entry.key in favorites) entry.label + ", starred" else entry.label
+                root.contentDescription = entry.label +
+                    (if (entry.key in favorites) ", starred" else "") +
+                    (if (entry.key in shelved) ", on the shelf" else "")
                 val selected = !homeSelected && position == selectedIndex
                 root.background = plate(
                     if (selected) Color.rgb(68, 66, 77) else Color.rgb(37, 36, 43),
@@ -381,7 +387,7 @@ class AppsActivity : Activity() {
             }
         }
         val spacing = (36f * scale * SlotUi.LEGEND_DENSITY).toInt().coerceAtLeast(dp(16))
-        return LinearLayout(this).apply {
+        val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             // Fixed 35dp footer. Original Slot art is scaled only if necessary;
@@ -409,7 +415,43 @@ class AppsActivity : Activity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { leftMargin = spacing }
             })
+            // X puts the selected app on the shelf's APPS rack, or takes it off.
+            addView(SlotUi.hint(this@AppsActivity, "X", "SHELF").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = spacing }
+            })
         }
+        fitLegend(row, spacing)
+        return row
+    }
+
+    /** Five hints are wider than a portrait or 4:3 screen: see [AppShelf.fitLegend]. */
+    private fun fitLegend(row: LinearLayout, spacing: Int) {
+        val hints = (0 until row.childCount).map { row.getChildAt(it) }
+        val unbounded = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        hints.forEach { it.measure(unbounded, unbounded) }
+        val available = windowManager.currentWindowMetrics.bounds.width() -
+            2 * SlotUi.menuPixel(this, 32)
+        // An image hint is sized by its params; measure() alone gives the bitmap's.
+        val widths = hints.map { hint -> hint.layoutParams.width.takeIf { it > 0 } ?: hint.measuredWidth }
+        val fit = AppShelf.fitLegend(widths, spacing,
+            SlotUi.menuPixel(this, 10), available)
+        if (fit.dropFirst) row.removeViewAt(0)
+        for (i in 0 until row.childCount) {
+            val hint = row.getChildAt(i)
+            (hint.layoutParams as LinearLayout.LayoutParams).leftMargin = if (i == 0) 0 else fit.spacing
+            if (fit.scale < 1f) shrink(hint, fit.scale)
+        }
+    }
+
+    private fun shrink(view: View, scale: Float) {
+        view.layoutParams?.let {
+            if (it.width > 0) it.width = (it.width * scale).toInt().coerceAtLeast(1)
+            if (it.height > 0) it.height = (it.height * scale).toInt().coerceAtLeast(1)
+        }
+        if (view is TextView) view.setTextSize(TypedValue.COMPLEX_UNIT_PX, view.textSize * scale)
+        if (view is ViewGroup) for (i in 0 until view.childCount) shrink(view.getChildAt(i), scale)
     }
 
     private fun redrawTile(position: Int) {
@@ -508,6 +550,20 @@ class AppsActivity : Activity() {
         updateSelection(null, homeSelected)
     }
 
+    /** X: put the selected app on the shelf, or take it off. MainActivity
+     *  updates the shelf when it comes back to the front. */
+    private fun toggleShelf() {
+        val entry = entries.getOrNull(selectedIndex) ?: return
+        shelved = AppFavorites.toggled(shelved, entry.key)
+        try {
+            AppShelf.saveMarks(this, shelved)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Unable to save the shelf's apps", error)
+        }
+        appsAdapter.notifyDataSetChanged()
+        updateSelection(null, homeSelected)
+    }
+
     private fun launchSelected() {
         if (selectedIndex !in entries.indices) return
         try {
@@ -577,9 +633,39 @@ class AppsActivity : Activity() {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !homeSelected) toggleStar()
                 return true
             }
+            KeyEvent.KEYCODE_BUTTON_X -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !homeSelected) toggleShelf()
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
+}
+
+/** A small square case with a picture in it: the app is on the shelf. */
+private class ShelfDrawable(tint: Int, private val size: Int) : Drawable() {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+    }
+
+    override fun getIntrinsicWidth() = size
+    override fun getIntrinsicHeight() = size
+
+    override fun draw(canvas: android.graphics.Canvas) {
+        val b = bounds
+        val line = minOf(b.width(), b.height()) / 8f
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = line
+        canvas.drawRect(b.left + line, b.top + line, b.right - line, b.bottom - line, paint)
+        paint.style = android.graphics.Paint.Style.FILL
+        canvas.drawRect(b.left + line * 2.5f, b.top + line * 2.5f,
+            b.right - line * 2.5f, b.bottom - line * 2.5f, paint)
+    }
+
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
 
 /** A small five-point star, drawn from a path so no font has to carry one. */

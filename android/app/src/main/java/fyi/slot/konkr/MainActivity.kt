@@ -250,6 +250,7 @@ open class MainActivity : Activity() {
     external fun nativeReloadCartLabel(uri: String)
     /** An automatic label was saved: the shelf redraws that cart on its render workers (cheap, no GL-thread decode). */
     external fun nativeLabelChanged(uri: String)
+    private external fun nativeAppsChanged()
     /** The SELECT menu's R1: the game whose label to rescrape, as JSON {"uri","platform"}, once. */
     external fun nativePollRescrape(): String?
     /** The SELECT menu's L1: the game to delete from this device, as JSON {"uri","platform"}, once. */
@@ -1057,10 +1058,16 @@ open class MainActivity : Activity() {
             nativePollHandoff()?.let { handoff ->
                 // "<system>\n<uri>": PSP games go to PPSSPP, N64 games to Joey64,
                 // PS2 games to ARMSX2, Saturn games to YabaSanshiro 2, Dreamcast
-                // games to Flycast.
+                // games to Flycast. "APP\n<component>" is a marked app.
                 val system = handoff.substringBefore('\n', Systems.PSP)
                 val uri = Uri.parse(handoff.substringAfter('\n'))
-                if (system == Systems.SATURN) {
+                if (system == AppShelf.HANDOFF) {
+                    // Before the games: the last branch below opens PPSSPP.
+                    if (!AppShelf.launch(this@MainActivity, handoff.substringAfter('\n'))) {
+                        toast(ShellNotices.appNotOpened())
+                        refreshAppShelf()
+                    }
+                } else if (system == Systems.SATURN) {
                     if (!YabaSanshiroHandoff.launch(this@MainActivity, uri)) {
                         emulatorMissing(Emulator.YABASANSHIRO)
                     }
@@ -1509,6 +1516,7 @@ open class MainActivity : Activity() {
         // Cloud Saves: the stored password never reaches the debug log or logcat.
         try { Log.setSecrets(CloudUi.storedSecrets(this)) } catch (_: Exception) {}
         nativeSetDevice(SlotDevice.displayName(Build.MANUFACTURER, Build.MODEL), Build.MODEL)
+        refreshAppShelf()
         // The slot. canvas takes the display's shape (3:2 on the KONKR, 16:9,
         // 4:3...) before the renderer builds its first face.
         windowManager.maximumWindowMetrics.bounds.let { panel ->
@@ -5251,6 +5259,8 @@ open class MainActivity : Activity() {
             noisyRegistered = true
         }
         view.onResume()
+        // Marks made in the Apps drawer, apps installed or removed meanwhile.
+        refreshAppShelf()
         updateDisplaySyncMode()
         immersive()
         try {
@@ -5259,6 +5269,10 @@ open class MainActivity : Activity() {
         } catch (error: Exception) {
             Log.w(TAG, "Sync not told that slot. is back", error)
         }
+    }
+
+    private fun refreshAppShelf() {
+        AppShelf.refresh(this) { nativeAppsChanged() }
     }
 
     private fun immersive() {
