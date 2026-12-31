@@ -1107,6 +1107,8 @@ const SYSTEM_TITLES: [usize; 11] = [91, 92, 93, 121, 122, 123, 135, 136, 155, 16
 // Special racks follow the supported platforms, not hard-coded GB-era indices.
 const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
+/// The marked Android apps (apps.rs): the last rack. Not a system.
+const APPS_RACK: usize = FAVORITES_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
 const SETTING_VALUE_NAMES: [&str; 196] = ["2×", "3×", "4×", "6×", "ON", "OFF",
@@ -1929,6 +1931,7 @@ struct Engine {
     platform_faces: [Printed; Platform::ALL.len()],
     recents_platform_face: Printed,
     favorites_platform_face: Printed,
+    apps_platform_face: Printed,
     focus_seen: Option<(usize, String)>,
     focus_dirty_since: Option<Instant>,
     // Upstream v1.7 menu key-repeat belongs to the UI clock, never libretro.
@@ -2143,6 +2146,7 @@ impl Engine {
             .take(Platform::ALL.len()).map(|shelf| shelf.carts.as_slice()).collect();
         let favorite_carts=crate::favorites::carts(&favorite_ids, &system_carts);
         shelves.push(Shelf::new(favorite_carts));
+        shelves.push(Shelf::new(Vec::new()));
 
         // Original Slot names, not abbreviations: Game Boy Advance,
         // Game Boy, Game Boy Color. Keep the existing 3x antialiased 16px
@@ -2162,6 +2166,10 @@ impl Engine {
         let favorites_platform_face=Printed::new(
             gpu.create_face(&favorites_label),
             favorites_label.w);
+        let apps_label=platform_name_face("APPS");
+        let apps_platform_face=Printed::new(
+            gpu.create_face(&apps_label),
+            apps_label.w);
 
         let gba = upload(&mut gpu);
         let gb = upload(&mut gpu);
@@ -2652,6 +2660,7 @@ impl Engine {
             platform_faces,
             recents_platform_face,
             favorites_platform_face,
+            apps_platform_face,
             focus_seen: None,
             focus_dirty_since: None,
             menu_held: None,
@@ -9738,6 +9747,7 @@ impl Engine {
                         let face=match self.active {
                                 RECENTS_RACK=>self.recents_platform_face,
                                 FAVORITES_RACK=>self.favorites_platform_face,
+                                APPS_RACK=>self.apps_platform_face,
                                 index=>self.platform_faces[index],
                             };
                         Some((face,elapsed,true))

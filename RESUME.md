@@ -5,6 +5,8 @@
 - Decisions: per-system show/hide of shelves; apps are marked in the Apps drawer and shown on ONE "APPS" shelf, each as its icon on a case.
 - Separate to-do, NOT part of this: delete local ROMs for systems not set to on demand or auto.
 - NEXT: plan, implement, review, CI Checks, draft test APK.
+- Baseline on this branch (cloud, `cargo +stable`, EGL links in /tmp/egllib): slot-android runtime-tests --lib 746 pass / 0 fail / 2 ignored; slot-ui --lib 90/0/2; slot-store --lib 3/0.
+- Step 1 done (rack plumbing): APPS_RACK = FAVORITES_RACK+1, always built (empty until marked), "APPS" name face, wallpaper key "Apps", focus saved as rack 1000. No Platform variant.
 
 ## 2026-12-28 3.3.1-test1 six-button pads (branch feat/six-button-default, not released)
 - STATE: 6236fdb on int/round-b; Checks 52427911976 and Test APK 52427908745 green; 746 host tests pass; review findings fixed (not re-reviewed). Not run on a device.

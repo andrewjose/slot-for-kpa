@@ -57,8 +57,9 @@ struct WorkQueue {
     closing: bool,
 }
 
-/// Every shelf a face can be asked for: each system's, then Recents and Favorites.
-const RACKS: usize = slot_store::Platform::ALL.len() + 2;
+/// Every shelf a face can be asked for: each system's, then Recents, Favorites
+/// and Apps.
+const RACKS: usize = slot_store::Platform::ALL.len() + 3;
 
 pub(crate) struct CartRender {
     // A short-held priority queue lets rapid D-pad / L1-R1 changes discard

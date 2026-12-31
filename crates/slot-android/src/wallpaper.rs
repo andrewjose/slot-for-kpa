@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 /// Upstream Slot v1.13 Shelf wallpaper names, in this port's shelf order:
-/// the platform shelves (Platform::ALL), then Recents and Favorites.
-pub const SHELF_KEYS: [&str; slot_store::Platform::ALL.len() + 2] = [
-    "GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO", "FDS", "SATURN", "DREAMCAST", "NGP", "WS", "Recents", "Favorites",
+/// the platform shelves (Platform::ALL), then Recents, Favorites and Apps.
+pub const SHELF_KEYS: [&str; slot_store::Platform::ALL.len() + 3] = [
+    "GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO", "FDS", "SATURN", "DREAMCAST", "NGP", "WS", "Recents", "Favorites", "Apps",
 ];
 
 /// Shelf wallpapers are picked by shelf, never offered as a single wallpaper
@@ -177,6 +177,7 @@ mod tests {
         assert_eq!(shelf_target(16).as_deref(), Some("WS.png"));
         assert_eq!(shelf_target(17).as_deref(), Some("Recents.png"));
         assert_eq!(shelf_target(18).as_deref(), Some("Favorites.png"));
+        assert_eq!(shelf_target(19).as_deref(), Some("Apps.png"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
