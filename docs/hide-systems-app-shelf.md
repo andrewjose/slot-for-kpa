@@ -32,7 +32,7 @@ Trade-offs: one APPS shelf rather than one per category; an app cart borrows the
 - Cart Studio's library page does not list hidden systems.
 
 ### Apps
-- `AppShelf.kt`: prefs `slot-app-shelf`, key `components` (flattened `ComponentName`). `refresh` runs on a single worker from `onCreate` and `onResume`: launchable activities (MAIN/LAUNCHER, own package excluded) that are marked, sorted by label; icons drawn 288x288 on an opaque ground into `filesDir/AppIcons/<sha1>.png`; `filesDir/konkr-apps-shelf.json` as `[{"component","label","icon"}]`. Files are rewritten only when their bytes differ, and `nativeAppsChanged()` is called only then.
+- `AppShelf.kt`: prefs `slot-app-shelf`, key `components` (flattened `ComponentName`). `refresh` runs on a single worker from `onCreate` and `onResume`: launchable activities (MAIN/LAUNCHER, own package excluded) that are marked, sorted by label; icons drawn 576x576 on an opaque ground into `filesDir/AppIcons/<sha1>.png`; `filesDir/konkr-apps-shelf.json` as `[{"component","label","icon"}]`. Files are rewritten only when their bytes differ, and `nativeAppsChanged()` is called only then.
 - `apps.rs`: tolerant loader (bad entry skipped, duplicates dropped, 500 at most). Cart: `rom = app://<component>`, platform `Saturn`, shell `slot_ui::app_shell()` (BoxSq), label = icon path.
 - `nativeAppsChanged` sets the atomic `APPS_CHANGED`; the render loop consumes it when no game is loaded or being inserted. A flag rather than an input event, because `nativeResetInput` clears the input queue.
 - Launch: A on an app queues the hand-off `APP\n<component>` with no insert animation and no Recents entry. `MainActivity` handles `APP` before the emulator chain, whose last branch opens PPSSPP. A failed launch shows "Couldn't open this app" and refreshes the shelf.
@@ -45,3 +45,5 @@ Trade-offs: one APPS shelf rather than one per category; an app cart borrows the
 
 ### Tests
 `runtime/shelf_feature_tests.rs`, the test in `apps.rs`, `selection.rs`, and `AppShelfTest.kt` (run by CI).
+
+Recents keeps 10 entries in total: older entries of a hidden system can age out while you play other games. Hiding the shelf you are on moves you to another one, and unhiding does not move you back.

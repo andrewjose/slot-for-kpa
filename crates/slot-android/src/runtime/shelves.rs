@@ -47,6 +47,9 @@ impl Engine {
             },
             21 | 22 | 96 => if let Some(&platform) = rows.get(row) {
                 self.set_system_hidden(platform, !self.settings.system_hidden(platform));
+                // A hidden system with no games leaves the list once it is shown.
+                let row = row.min(self.shelf_rows().len().saturating_sub(1));
+                self.overlay = ShelfOverlay::Shelves { row };
             },
             97 => {
                 let row = self.general_rows().iter().position(|&r| r == SHELVES_TEXT).unwrap_or(0);

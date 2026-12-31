@@ -32,8 +32,8 @@ object AppShelf {
     private const val PREFS = "slot-app-shelf"
     private const val KEY = "components"
     private const val TAG = "SlotAppShelf"
-    private const val SIDE = 288
-    private const val INSET = 30
+    private const val SIDE = 576
+    private const val INSET = 60
 
     data class Launchable(val component: String, val label: String)
     data class Row(val component: String, val label: String, val icon: String)
@@ -122,7 +122,7 @@ object AppShelf {
         worker.execute {
             try {
                 if (write(app)) changed()
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 Log.w(TAG, "Unable to update the Apps shelf", error)
             }
         }
@@ -152,7 +152,7 @@ object AppShelf {
             val icon = File(icons, iconName(app.component))
             try {
                 if (writeIfChanged(icon, square(context, found.getValue(app.component)))) changed = true
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 // The cart then wears a printed label with the app's name.
                 Log.w(TAG, "No icon for ${app.component}", error)
             }
