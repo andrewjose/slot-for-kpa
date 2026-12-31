@@ -205,6 +205,14 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLabelChanged(
     }
 }
 
+/// The marked apps changed (AppShelf.kt): the APPS shelf is read again.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeAppsChanged(
+    _env: *mut c_void, _activity: *mut c_void,
+) {
+    APPS_CHANGED.store(true, Ordering::Release);
+}
+
 /// The game whose label the SELECT menu's R1 asked to rescrape (JSON
 /// {"uri","platform"}, see RESCRAPE_REQUEST), once.
 #[unsafe(no_mangle)]
@@ -400,7 +408,7 @@ fn draw_frame(
             // cached SAF library arrives. Do not overwrite the restored
             // on-disk U2 shelf position with that empty placeholder engine.
             let selected_uris = holder.borrow().as_ref()
-                .filter(|engine|engine.shelves.iter().any(|s|!s.carts.is_empty()))
+                .filter(|engine|engine.had_library && engine.shelves.iter().any(|s|!s.carts.is_empty()))
                 .map(|engine| (
                     engine.active,
                     engine.shelves.iter().map(|shelf|

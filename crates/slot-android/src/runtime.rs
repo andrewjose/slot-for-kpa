@@ -247,6 +247,9 @@ static LABEL_PICK_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 /// or the current shelf's <shelf>.png while the Shelf wallpaper is picked.
 pub(crate) static WALLPAPER_TARGET: Mutex<Option<String>> = Mutex::new(None);
 static UI_ACTION: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new());
+/// AppShelf.kt rewrote the APPS shelf's file. A flag, not an input event:
+/// `nativeResetInput` empties that queue.
+static APPS_CHANGED: AtomicBool = AtomicBool::new(false);
 static SAVE_SYNC: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 /// Geolith ignores retro_cheat_set, so a Neo Geo game's menu has no Cheats row.
 static NO_CHEATS: AtomicBool = AtomicBool::new(false);
@@ -1614,6 +1617,9 @@ struct ClearMaterial {
 }
 
 struct Engine {
+    /// Built with games, not the placeholder a cold start shows before
+    /// Android's cached library arrives (where only APPS can be populated).
+    had_library: bool,
     /// Each hidden system's carts, out of its rack (Settings > Interface > Shelves).
     hidden_carts: [Vec<slot_store::Cart>; Platform::ALL.len()],
     gpu: Compositor,
@@ -2167,7 +2173,9 @@ impl Engine {
             .take(Platform::ALL.len()).map(|shelf| shelf.carts.as_slice()).collect();
         let favorite_carts=crate::favorites::carts(&favorite_ids, &system_carts);
         shelves.push(Shelf::new(favorite_carts));
-        shelves.push(Shelf::new(Vec::new()));
+        // The marked Android apps: no system's, so not in the two above.
+        shelves.push(Shelf::new(visuals_root.as_deref()
+            .map(crate::apps::load).unwrap_or_default()));
 
         // Original Slot names, not abbreviations: Game Boy Advance,
         // Game Boy, Game Boy Color. Keep the existing 3x antialiased 16px
@@ -2454,6 +2462,7 @@ impl Engine {
         Ok(Self {
             gpu,
             size,
+            had_library: library.is_some_and(|entries| !entries.is_empty()),
             shelves,
             hidden_carts,
             active,
@@ -2775,7 +2784,8 @@ impl Engine {
         let shelf = &self.shelves[self.active];
         match self.slot_faces {
             Some(_) => slot_ui::bitmaps::console_slot_takes_dark_ink(
-                shelf.carts.get(shelf.index).map_or(GBA_SLOT, slot_ui::bitmaps::console_slot_family),
+                shelf.carts.get(shelf.index).filter(|c| !crate::apps::is_app(c))
+                    .map_or(GBA_SLOT, slot_ui::bitmaps::console_slot_family),
                 self.settings.appearance.bar_theme()),
             None => self.settings.appearance == crate::settings::Appearance::Light,
         }
@@ -5349,6 +5359,13 @@ impl Engine {
                 }
                 if pressed {
                     match code {
+                        // Cart Studio, the star and the core menu are a
+                        // game's: an app shakes them off.
+                        99 | 100 | 109 if !self.inserted && self.selected_is_app() => {
+                            self.refusal = Some(slot_ui::Refusal::started(
+                                self.born.elapsed().as_millis() as u64));
+                            return;
+                        }
                         // X edits the current cartridge directly without insertion.
                         99 if !self.inserted && !self.shelves[self.active].carts.is_empty() => {
                             self.open_cart_studio();
@@ -5412,6 +5429,15 @@ impl Engine {
                         96 if !self.inserted && self.shelves[self.active].carts.is_empty() => {
                             self.refusal = Some(slot_ui::Refusal::started(
                                 self.born.elapsed().as_millis() as u64));
+                            return;
+                        }
+                        // An app: Android starts it. No insert, no Recents.
+                        96 if !self.inserted && self.selected_is_app() => {
+                            let shelf = &self.shelves[self.active];
+                            if let Some(id) = crate::apps::component(&shelf.carts[shelf.index]) {
+                                *HANDOFF.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(format!("APP\n{id}"));
+                            }
                             return;
                         }
                         // A launcher shelf's game (PSP): another app plays it.
@@ -6974,9 +7000,12 @@ impl Engine {
             .map(|(root, _)| core_selection::selected_for(root, &uri, platform))
             .unwrap_or_else(|| Core::default_for(platform))
     }
+    /// The selected game's URI. None for an app: it has no saves, core,
+    /// star or history.
     fn selected_rom_uri(&self) -> Option<String> {
         self.shelves.get(self.active)?.carts
             .get(self.shelves[self.active].index)
+            .filter(|cart| !crate::apps::is_app(cart))
             .map(|cart| cart.rom.to_string_lossy().into_owned())
     }
     fn load_selected_emulation(&mut self) {
@@ -7327,7 +7356,10 @@ impl Engine {
         storage_root()
     }
     fn persist_focus_if_idle(&mut self) {
+        // Before the library arrives the engine stands on APPS only because
+        // nothing else is there: never save that over the game last chosen.
         let current=self.shelves.get(self.active)
+            .filter(|_| self.had_library || self.active != APPS_RACK)
             .and_then(|shelf|shelf.carts.get(shelf.index))
             .map(|cart|(self.active,cart.rom.to_string_lossy().into_owned()));
         if current!=self.focus_seen {
@@ -8967,6 +8999,11 @@ impl Engine {
         for event in events {
             self.handle(event);
         }
+        if self.game.is_none() && !self.inserted && self.progress <= 0.0
+            && APPS_CHANGED.swap(false, Ordering::AcqRel)
+        {
+            self.rebuild_apps();
+        }
         self.publish_menu_keys();
         self.poll_multiplayer();
         if self.picker.is_some_and(|p| p.finished(self.born.elapsed().as_millis() as u64)) {
@@ -9700,6 +9737,7 @@ impl Engine {
         let candidate = if warming {
             self.shelves[self.active].carts
                 .get(self.shelves[self.active].index)
+                .filter(|cart| !crate::apps::is_app(cart))
                 .map(|cart|cart.rom.to_string_lossy().into_owned())
         } else { None };
         let mut last = WARM_ROM_URI.lock().unwrap_or_else(|e|e.into_inner());
@@ -9845,7 +9883,9 @@ impl Engine {
             } else if self.all_hidden() {
                 // Not a first run: the games are there, their shelves hidden.
                 self.draw_all_hidden(&mut commands);
-            } else if self.shelf_status > 0 {
+            } else if self.shelf_status > 0
+                // "No games" would be printed across a marked app's case.
+                && !(self.shelf_status == 2 && self.selected_is_app()) {
                 let (tex, w, h) = self.shelf_status_faces[usize::from(self.shelf_status)];
                 commands.push(Draw::Tex {
                     x: (out_w() as f32 - w as f32) / 2.0,
@@ -10432,7 +10472,9 @@ fn pick_slot_faces(
     faces?;
     // No cart yet (a fresh install): the GBA's bar, in the chosen theme
     // (Siham 2026-11-09). The old plain bar is no longer shown.
-    Some(home[cart.map_or(GBA_SLOT, slot_ui::bitmaps::console_slot_family)])
+    // An app is on no console: the same bar as an empty shelf.
+    Some(home[cart.filter(|c| !crate::apps::is_app(c))
+        .map_or(GBA_SLOT, slot_ui::bitmaps::console_slot_family)])
 }
 
 /// What closes the slot a cart goes into: the NES flap, the Super Nintendo's
@@ -10445,7 +10487,8 @@ fn pick_closer(
 ) -> Option<slot_ui::SlotCloser> {
     faces?;
     // The Neo Geo Pocket's and WonderSwans' bars (families 7-9) have none.
-    closers.get(cart.and_then(slot_ui::bitmaps::home_slot_family)?).copied().flatten()
+    closers.get(cart.filter(|c| !crate::apps::is_app(c))
+        .and_then(slot_ui::bitmaps::home_slot_family)?).copied().flatten()
 }
 
 /// The screen columns the core picker covers at `progress`.

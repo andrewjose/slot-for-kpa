@@ -1292,7 +1292,7 @@ fn library_row_texts(rows: &[usize]) -> Vec<&'static str> {
 
 /// UI_ACTION is one queue for the process and tests run side by side: a test
 /// that clears or reads it holds this for its whole length.
-fn lock_ui_actions() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn lock_ui_actions() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }

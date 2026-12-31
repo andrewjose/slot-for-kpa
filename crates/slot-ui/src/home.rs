@@ -161,6 +161,15 @@ pub fn disc_shell(platform: Platform) -> Option<ShellChoice> {
     })
 }
 
+/// The square case a marked Android app's icon wears on the APPS shelf.
+pub fn app_shell() -> ShellChoice {
+    ShellChoice {
+        outline: Outline::BoxSq,
+        colour: HomeMould::BoxSq.art().colour,
+        finish: ShellFinish::Solid,
+    }
+}
+
 /// Whether a label file is disc art (a printed disc face, as against a box):
 /// Android writes `<label>.kind` = `disc` beside a label it took from a disc
 /// scan (CartArt.markKind). No file, no sidecar or any other word: a box or

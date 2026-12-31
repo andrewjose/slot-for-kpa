@@ -176,3 +176,107 @@ fn hidden_systems_round_trip_and_unknown_names_are_kept() {
     loaded.set_system_hidden(Platform::Md, false);
     assert_eq!(loaded.hidden_systems, ["FUTURE"]);
 }
+
+const ONE: &str = "a.one/a.one.Main";
+const APP_ONE: &str = "app://a.one/a.one.Main";
+
+fn write_apps(root: &Root, components: &[&str]) {
+    let apps: Vec<_> = components.iter()
+        .map(|c| serde_json::json!({"component": c, "label": c, "icon": ""}))
+        .collect();
+    std::fs::write(root.0.join(crate::apps::FILE), serde_json::to_vec(&apps).unwrap()).unwrap();
+}
+
+#[test]
+fn the_apps_shelf_is_skipped_until_something_is_marked_and_rebuilds_in_place() {
+    let root = marked("apps");
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(1, Some(&library())).unwrap();
+    assert!(engine.shelves[APPS_RACK].carts.is_empty());
+    engine.active = GBA;
+    press(&mut engine, 102);
+    assert_ne!(engine.active, APPS_RACK, "an empty shelf is no stop");
+    write_apps(&root, &[ONE, "a.two/a.two.Main"]);
+    engine.rebuild_apps();
+    assert_eq!(roms(&engine.shelves[APPS_RACK])[0], APP_ONE);
+    engine.active = GBA;
+    press(&mut engine, 102);
+    assert_eq!(engine.active, APPS_RACK, "L1 from the first shelf wraps to the last");
+    engine.draw(0, || {});
+    write_apps(&root, &[]);
+    engine.rebuild_apps();
+    assert!(engine.shelves[APPS_RACK].carts.is_empty());
+    assert_ne!(engine.active, APPS_RACK, "moved off the shelf that emptied");
+}
+
+#[test]
+fn an_app_is_launched_and_nothing_else_happens_to_it() {
+    let _actions = super::ui_feedback_tests::lock_ui_actions();
+    let root = marked("launch");
+    write_apps(&root, &[ONE]);
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(1, Some(&library())).unwrap();
+    engine.active = APPS_RACK;
+    let favorites = root.read("konkr-favorites.json");
+    let recents = root.read("konkr-recents.json");
+    assert_eq!(engine.selected_rom_uri(), None);
+    UI_ACTION.lock().unwrap().clear();
+    *HANDOFF.lock().unwrap() = None;
+    for code in [99, 100, 109] {
+        engine.refusal = None;
+        press(&mut engine, code);
+        assert!(engine.refusal.is_some(), "key {code} shakes");
+        assert_eq!(engine.overlay, ShelfOverlay::None);
+        assert!(engine.picker.is_none() && engine.studio.is_none());
+    }
+    engine.open_cart_studio();
+    engine.toggle_name_band();
+    engine.request_label_rescrape();
+    assert!(!engine.request_rom_delete());
+    assert!(UI_ACTION.lock().unwrap().is_empty(), "nothing asked of Android");
+    assert!(HANDOFF.lock().unwrap().is_none());
+    press(&mut engine, 96);
+    assert_eq!(HANDOFF.lock().unwrap().take(), Some(format!("APP\n{ONE}")));
+    assert!(!engine.inserted && !engine.awaiting_game);
+    assert!(UI_ACTION.lock().unwrap().is_empty());
+    assert_eq!(root.read("konkr-favorites.json"), favorites);
+    assert_eq!(root.read("konkr-recents.json"), recents);
+}
+
+#[test]
+fn a_start_without_the_library_keeps_the_saved_game_focus() {
+    let root = marked("focus");
+    write_apps(&root, &[ONE]);
+    let focus = crate::selection::Focus { rack: GBA, uri: B.to_owned() };
+    crate::selection::store(&root.0, &focus).unwrap();
+    let _surface = slot_gfx::TestEgl::new();
+    let mut placeholder = Engine::new(0, None).unwrap();
+    assert!(!placeholder.had_library);
+    assert_eq!(placeholder.active, APPS_RACK, "only the apps are there yet");
+    for _ in 0..2 {
+        placeholder.persist_focus_if_idle();
+        std::thread::sleep(Duration::from_millis(520));
+    }
+    placeholder.persist_focus_if_idle();
+    assert_eq!(crate::selection::load(&root.0), Some(focus));
+    let engine = Engine::new(1, Some(&library())).unwrap();
+    assert!(engine.had_library);
+    assert_eq!(engine.active, GBA);
+    assert_eq!(engine.shelves[GBA].index, 1);
+}
+
+#[test]
+fn the_apps_shelf_is_remembered_and_outlives_hidden_systems() {
+    let root = marked("remember");
+    write_apps(&root, &[ONE]);
+    crate::selection::store(&root.0,
+        &crate::selection::Focus { rack: APPS_RACK, uri: APP_ONE.to_owned() }).unwrap();
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(1, Some(&library())).unwrap();
+    assert_eq!(engine.active, APPS_RACK);
+    engine.set_system_hidden(Platform::Gba, true);
+    engine.set_system_hidden(Platform::Nes, true);
+    assert!(!engine.all_hidden(), "there is still a shelf to stand on");
+    assert_eq!(engine.active, APPS_RACK);
+    assert_eq!(roms(&engine.shelves[APPS_RACK]), [APP_ONE]);
+}

@@ -694,6 +694,7 @@ impl Engine {
     pub(super) fn open_cart_studio(&mut self) {
         let shelf = &self.shelves[self.active];
         let Some(cart) = shelf.carts.get(shelf.index).cloned() else { return };
+        if crate::apps::is_app(&cart) { return; }
         self.open_cart_studio_on(cart, None, false);
     }
 
@@ -957,6 +958,7 @@ impl Engine {
     /// X in the SELECT core menu: the selected cart's file name band on or
     /// off, the same `.title` marker as Cart Studio's File name row.
     pub(super) fn toggle_name_band(&mut self) {
+        if self.selected_is_app() { return; }
         let shelf = &self.shelves[self.active];
         let Some(cart) = shelf.carts.get(shelf.index) else { return };
         let Some(label) = cart.label.clone() else {
@@ -992,6 +994,7 @@ impl Engine {
     /// label worker, `AutoCartLabels.rescrapeOne`); a label he picked is
     /// protected and Android's toast says so.
     pub(super) fn request_label_rescrape(&mut self) {
+        if self.selected_is_app() { return; }
         let shelf = &self.shelves[self.active];
         let Some(cart) = shelf.carts.get(shelf.index) else { return };
         let uri = cart.rom.to_string_lossy().into_owned();
@@ -1003,6 +1006,7 @@ impl Engine {
     /// L1 in the SELECT menu: Android asks whether to delete this game's files
     /// (`RomDeleteUi`). False when there is no cart to ask about.
     pub(super) fn request_rom_delete(&mut self) -> bool {
+        if self.selected_is_app() { return false; }
         let shelf = &self.shelves[self.active];
         let Some(cart) = shelf.carts.get(shelf.index) else { return false };
         let uri = cart.rom.to_string_lossy().into_owned();

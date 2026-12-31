@@ -113,4 +113,24 @@ impl Engine {
         let (tex, w) = self.all_hidden_hint;
         centred(tex, w, HINT_H, 240.0);
     }
+
+    /// Reads the APPS shelf's file again, in place.
+    pub(super) fn rebuild_apps(&mut self) {
+        let carts = storage_root().map(|root| crate::apps::load(&root)).unwrap_or_default();
+        self.replace_rack(APPS_RACK, carts);
+        // An icon can change under the same path: redraw the faces kept.
+        for index in 0..self.shelves[APPS_RACK].carts.len() {
+            if self.shelves[APPS_RACK].face(index).is_some() {
+                self.stale_faces.insert((APPS_RACK, index));
+            }
+        }
+        self.leave_empty_shelf();
+    }
+
+    /// Whether the cart in hand is a marked app rather than a game.
+    pub(super) fn selected_is_app(&self) -> bool {
+        self.shelves.get(self.active)
+            .and_then(|shelf| shelf.carts.get(shelf.index))
+            .is_some_and(crate::apps::is_app)
+    }
 }
