@@ -1075,12 +1075,17 @@ pub struct Settings {
     /// file while empty.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub koko_params: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
+    /// Settings > Interface > Shelves: systems whose shelf is hidden on this
+    /// device, by `Platform::dir_name()`. Names this build doesn't know are
+    /// kept. Left out of the file while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_systems: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
         // Historical defaults for serde's partial legacy JSON. Do not change:
         // old installs may omit fields and still need their prior values.
-        Self { ff_speed: 2, ff_sound: true, colour_correction: false,
+        Self { hidden_systems: Vec::new(), ff_speed: 2, ff_sound: true, colour_correction: false,
             rumble: true, shader_gba: Shader::Off, shader_gb: Shader::Off,
             shader_gbc: Shader::Off,
             shader_nes: Shader::ZfastCrt, shader_snes: Shader::ZfastCrt,
@@ -1391,6 +1396,15 @@ impl Settings {
     }
     pub fn load(dir: &Path) -> Self {
         Self::load_for_device(dir, Device::KONKR)
+    }
+    pub fn system_hidden(&self, platform: slot_store::Platform) -> bool {
+        self.hidden_systems.iter().any(|name| name.eq_ignore_ascii_case(platform.dir_name()))
+    }
+    /// Hides or shows a system's shelf. Only the list changes: no file, star,
+    /// recent or ROM Sync mode depends on it.
+    pub fn set_system_hidden(&mut self, platform: slot_store::Platform, hidden: bool) {
+        self.hidden_systems.retain(|name| !name.eq_ignore_ascii_case(platform.dir_name()));
+        if hidden { self.hidden_systems.push(platform.dir_name().to_owned()); }
     }
     pub fn save(&self, dir: &Path) -> io::Result<()> {
         fs::create_dir_all(dir)?;

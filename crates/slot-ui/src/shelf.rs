@@ -155,6 +155,11 @@ impl Shelf {
         self.starred = self.carts.iter().map(&mut is_favorite).collect();
     }
 
+    /// Whether cart `i` wears the star.
+    pub fn is_starred(&self, i: usize) -> bool {
+        self.starred.get(i).copied().unwrap_or(false)
+    }
+
     pub fn set_shadow(&mut self, face: TexId) {
         self.shadow = Some(face);
     }

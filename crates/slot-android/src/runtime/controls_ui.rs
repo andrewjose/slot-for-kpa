@@ -8,12 +8,12 @@ const STICK_KEY: i32 = 1 << 20;
 
 /// One prepared row of a Controls page.
 pub(super) struct ControlsLine {
-    label: String,
-    value: String,
+    pub(super) label: String,
+    pub(super) value: String,
     /// ◀▶ changes it: carets around the selected value.
-    cycles: bool,
+    pub(super) cycles: bool,
     /// Bright: chosen on this very page. Dim: what the level below gives.
-    lit: bool,
+    pub(super) lit: bool,
 }
 
 /// What a Controls page shows this frame; its faces are in `controls_faces`.
@@ -1016,6 +1016,7 @@ impl Engine {
                 };
                 Some(("HOTKEYS".to_owned(), lines, row, hints))
             }
+            ShelfOverlay::Shelves { row } => Some(self.shelves_lines(row)),
             ShelfOverlay::Cheats { row } => {
                 use super::cheats_ui::{short_name, CheatRow};
                 let rows = self.cheat_rows();
@@ -1171,6 +1172,10 @@ impl Engine {
             ShelfOverlay::LayoutPort { port, row, .. } if rows > 0 => {
                 let offset = controls::scroll_offset(row, rows);
                 Some((22 + port as u8, row - offset, rows.min(controls::VISIBLE_ROWS)))
+            }
+            ShelfOverlay::Shelves { row } if rows > 0 => {
+                let offset = controls::scroll_offset(row, rows);
+                Some((28, row - offset, rows.min(controls::VISIBLE_ROWS)))
             }
             ShelfOverlay::Cheats { row } if rows > 0 => {
                 let offset = controls::scroll_offset(row, rows);

@@ -442,7 +442,14 @@ fn koko_event_line(event: &slot_gfx::KokoEvent) -> (crate::debug_log::Level, Str
 /// The storage folder, cloned out so PATHS isn't held through file writes
 /// (an atomic write + fsync on the GL thread; review 2026-11-29).
 fn storage_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|root| root.borrow().clone()) { return Some(root); }
     PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(root, _)| root.clone())
+}
+// A test's own storage root: PATHS is one global and tests run side by side.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 // F9: loss diagnostics only; never used to pace or drop native PCM.
 // Cumulative atomics, sampled as deltas by the Android audio worker
@@ -780,6 +787,8 @@ enum ShelfOverlay {
     /// Black Frame Insertion, from the paused game's Settings.
     PauseBfiSettings { row: usize },
     About { row: usize },
+    /// Settings > Interface > Shelves (runtime/shelves.rs).
+    Shelves { row: usize },
     Core,
     GameMenu { row: usize },
     /// Save and Eject couldn't save: retry, cancel or eject without saving.
@@ -810,7 +819,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 194] = [
+const MENU_TEXT: [&str; 195] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -1005,6 +1014,7 @@ const MENU_TEXT: [&str; 194] = [
     "Sync Now",                           // 191, MENU
     "Keep Screen On",                     // 192, MENU
     "Let Screen Sleep",                   // 193, MENU (while kept on)
+    "Shelves",                            // 194, Interface: hide systems
 ];
 /// The shelf MENU's rows (MENU_TEXT): Library, Sync Now, Cart Studio,
 /// RetroAchievements, Apps, Keep Screen On, Settings, About.
@@ -1033,6 +1043,8 @@ const CLEAR_LOG_TEXT: usize = 163;
 /// backs up the settings, then hands the APK to the system installer.
 const PREVIOUS_VERSIONS_TEXT: usize = 164;
 const PREVIOUS_VERSIONS_ACTION: i32 = 54;
+/// Settings > Interface > Shelves (MENU_TEXT).
+const SHELVES_TEXT: usize = 194;
 /// The Debug Log row's setting key (ON / OFF faces).
 const DEBUG_LOG_KEY: usize = 110;
 /// UI_ACTION for Settings > Interface > Save Log (MainActivity: copy the log
@@ -1602,6 +1614,8 @@ struct ClearMaterial {
 }
 
 struct Engine {
+    /// Each hidden system's carts, out of its rack (Settings > Interface > Shelves).
+    hidden_carts: [Vec<slot_store::Cart>; Platform::ALL.len()],
     gpu: Compositor,
     size: (u32, u32),
     shelves: Vec<Shelf>,
@@ -1854,6 +1868,8 @@ struct Engine {
     menu_hints: [(slot_gfx::TexId, u32); 2],
     first_run_hint: (slot_gfx::TexId, u32),
     onboarding_note: (slot_gfx::TexId, u32),
+    all_hidden_title: (slot_gfx::TexId, u32, u32),
+    all_hidden_hint: (slot_gfx::TexId, u32),
     shelf_no_games_hint: (slot_gfx::TexId, u32),
     shelf_status: u8,
     /// The scan under way: carts read, of how many (0 while listing).
@@ -2033,14 +2049,13 @@ impl Engine {
         let start_pixels = start_pixels();
         let mut gpu = Compositor::new(&AndroidSurface { size }).map_err(|e| e.to_string())?;
         let device = this_device(size);
-        let settings = PATHS.lock().unwrap_or_else(|e| e.into_inner())
-            .as_ref().map(|(root, _)| {
-                if Settings::is_fresh(root) { Settings::seed_fresh_install(root); }
-                Settings::load_for_device(root, device)
+        let settings = storage_root().map(|root| {
+                if Settings::is_fresh(&root) { Settings::seed_fresh_install(&root); }
+                Settings::load_for_device(&root, device)
             })
             .unwrap_or_else(|| Settings::first_install_defaults_for_device(device));
-        let mut controls = PATHS.lock().unwrap_or_else(|e| e.into_inner())
-            .as_ref().map(|(root, _)| crate::controls::Controls::load(root))
+        let mut controls = storage_root()
+            .map(|root| crate::controls::Controls::load(&root))
             .unwrap_or_default();
         if let Some(warning) = crate::settings::take_load_warning() {
             // "Settings ..." or "Controls ...": the file the page names.
@@ -2058,8 +2073,7 @@ impl Engine {
         // One `gl:` line per context creation (GL version, vendor, extensions, limits).
         crate::debug_log::log(crate::debug_log::Level::Info, "SlotKONKR", &slot_gfx::gl_info().line());
         crate::settings::CoreExtras::store(&settings);
-        let visuals_root = PATHS.lock().unwrap_or_else(|e| e.into_inner())
-            .as_ref().map(|(root, _)| root.clone());
+        let visuals_root = storage_root();
         if let Some(root) = visuals_root.as_deref() {
             slot_ui::set_theme(slot_store::Theme::read(root));
         }
@@ -2113,7 +2127,9 @@ impl Engine {
         // First-run empty shelf: never synthesize fake demo cartridges.
         let grouped = library.map(carts_by_platform)
             .unwrap_or_else(|| std::array::from_fn(|_| Vec::new()));
-        for mut carts in grouped {
+        let mut hidden_carts: [Vec<slot_store::Cart>; Platform::ALL.len()] =
+            std::array::from_fn(|_| Vec::new());
+        for (system, mut carts) in grouped.into_iter().enumerate() {
             if let Some(root) = visuals_root.as_deref() {
                 for cart in &mut carts {
                     let uri = cart.rom.to_string_lossy();
@@ -2125,6 +2141,11 @@ impl Engine {
                     // their case and box.
                     slot_ui::refresh_disc_shell(cart);
                 }
+            }
+            // A hidden system keeps its rack, emptied: its carts wait aside,
+            // so Recents and Favorites (built from the racks) skip them too.
+            if settings.system_hidden(Platform::ALL[system]) {
+                hidden_carts[system] = std::mem::take(&mut carts);
             }
             shelves.push(Shelf::new(carts));
         }
@@ -2220,6 +2241,14 @@ impl Engine {
         let shelf_no_games_hint = {
             let face = onboarding_instruction_face(
                 "PRESS", "START", "TO SELECT YOUR ROM FOLDER");
+            (gpu.create_face(&face), face.w)
+        };
+        let all_hidden_title = {
+            let face = quick_value_face("ALL SYSTEMS HIDDEN", true);
+            (gpu.create_face(&face), face.w, face.h)
+        };
+        let all_hidden_hint = {
+            let face = onboarding_instruction_face("PRESS", "START", ", THEN SETTINGS TO SHOW THEM");
             (gpu.create_face(&face), face.w)
         };
         let onboarding_note = {
@@ -2426,6 +2455,7 @@ impl Engine {
             gpu,
             size,
             shelves,
+            hidden_carts,
             active,
             inserted: false,
             progress: 0.0,
@@ -2600,6 +2630,8 @@ impl Engine {
             menu_hints,
             first_run_hint,
             onboarding_note,
+            all_hidden_title,
+            all_hidden_hint,
             shelf_no_games_hint,
             shelf_status: 0,
             scan_progress: (0, 0),
@@ -5103,6 +5135,7 @@ impl Engine {
                             | ShelfOverlay::LayoutPorts { .. } | ShelfOverlay::LayoutPort { .. }
                             | ShelfOverlay::Hotkeys { .. } =>
                                 self.controls_menu_key(code),
+                            ShelfOverlay::Shelves { row } => self.shelves_menu_key(row, code),
                             ShelfOverlay::CartStudio => self.cart_studio_key(code),
                             ShelfOverlay::CartLibrary => self.cart_library_key(code),
                             ShelfOverlay::HexEntry => self.hex_entry_key(code),
@@ -6346,6 +6379,7 @@ impl Engine {
             ShelfOverlay::LcdEffect { page: Some(page), row, .. } =>
                 (50u8 + page.index() as u8, row, page.fields().len()),
             ShelfOverlay::KokoPage { row, confirm, .. } => self.koko_page_cursor(row, confirm),
+            ShelfOverlay::Shelves { .. } => self.controls_cursor().unwrap_or((0, 0, 0)),
             ShelfOverlay::CartStudio => (30u8, 0, 0),
             ShelfOverlay::CartLibrary => (31u8, 0, 0),
             ShelfOverlay::HexEntry => (32u8, 0, 0),
@@ -7290,8 +7324,7 @@ impl Engine {
     }
 
     fn recents_root() -> Option<PathBuf> {
-        PATHS.lock().unwrap_or_else(|e|e.into_inner())
-            .as_ref().map(|(root,_)|root.clone())
+        storage_root()
     }
     fn persist_focus_if_idle(&mut self) {
         let current=self.shelves.get(self.active)
@@ -7425,7 +7458,7 @@ impl Engine {
     fn general_rows(&self) -> Vec<usize> {
         let mut rows=vec![83]; // Wallpaper
         if self.settings.wallpaper == crate::settings::WallpaperPick::Shelf {rows.push(133);}
-        rows.extend_from_slice(&[84,85,156,86,87,43,45,DEBUG_LOG_TEXT,SAVE_LOG_TEXT,CLEAR_LOG_TEXT,PREVIOUS_VERSIONS_TEXT]);
+        rows.extend_from_slice(&[84,85,156,86,87,SHELVES_TEXT,43,45,DEBUG_LOG_TEXT,SAVE_LOG_TEXT,CLEAR_LOG_TEXT,PREVIOUS_VERSIONS_TEXT]);
         rows
     }
     /// A row shown but idle: Wallpaper Tint over no personal image, Delete
@@ -7479,6 +7512,7 @@ impl Engine {
             PREVIOUS_VERSIONS_TEXT if confirm => {
                 UI_ACTION.lock().unwrap_or_else(|e|e.into_inner()).push_back(PREVIOUS_VERSIONS_ACTION);
             }
+            SHELVES_TEXT if confirm => self.overlay = ShelfOverlay::Shelves { row: 0 },
             86 => {
                 self.settings.show_recents=!self.settings.show_recents;
                 self.rebuild_recents();
@@ -8541,7 +8575,7 @@ impl Engine {
             ShelfOverlay::HexEntry => self.draw_hex_entry(out),
             ShelfOverlay::ControlsSettings { .. } | ShelfOverlay::ControlsPort { .. }
             | ShelfOverlay::LayoutPorts { .. } | ShelfOverlay::LayoutPort { .. }
-            | ShelfOverlay::Hotkeys { .. } | ShelfOverlay::Cheats { .. } =>
+            | ShelfOverlay::Hotkeys { .. } | ShelfOverlay::Cheats { .. } | ShelfOverlay::Shelves { .. } =>
                 self.draw_controls(out),
             ShelfOverlay::Core => {
                 self.draw_original_core_picker(out);
@@ -9808,6 +9842,9 @@ impl Engine {
                 // (Android's task rail), never over the carts.
             } else if self.shelf_status == 1 {
                 self.draw_first_scan(&mut commands);
+            } else if self.all_hidden() {
+                // Not a first run: the games are there, their shelves hidden.
+                self.draw_all_hidden(&mut commands);
             } else if self.shelf_status > 0 {
                 let (tex, w, h) = self.shelf_status_faces[usize::from(self.shelf_status)];
                 commands.push(Draw::Tex {
@@ -9877,7 +9914,8 @@ impl Engine {
         // as Slot's footer: only on an idle, menu-free cartridge carousel.
         // A first run shows its sentence alone: no clock, battery or icons
         // until the first scan starts (Siham 2026-11-09).
-        let first_run = self.shelf_status == 0 && self.shelves.iter().all(|s| s.carts.is_empty());
+        let first_run = self.shelf_status == 0 && !self.all_hidden()
+            && self.shelves.iter().all(|s| s.carts.is_empty());
         let chrome = self.progress == 0.0 && matches!(self.overlay, ShelfOverlay::None) && !first_run;
         let mut indicator_flags = 0;
         if chrome {
@@ -10424,9 +10462,12 @@ mod ui_feedback_tests;
 mod link_hardware_tests;
 #[cfg(test)]
 mod eject_hotkey_tests;
+#[cfg(test)]
+mod shelf_feature_tests;
 
 mod jni_exports;
 mod controls_ui;
+mod shelves;
 mod notify;
 use notify::{cut, notify, text, Notice};
 mod cheats_ui;
