@@ -1,4 +1,4 @@
-# Hide systems, and the APPS shelf (3.3.1-test2, not released)
+# Hide systems, and the APPS shelf (3.3.1)
 
 Two separate features. Neither deletes a game.
 

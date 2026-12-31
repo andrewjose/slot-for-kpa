@@ -1,5 +1,10 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## 3.3.1 release (2026-12-30): int/round-b
+- Owner approved the release of 3.3.1-test2 (six-button pads, hidden shelves, APPS shelf). Six-button pads passed the owner's RP Classic check; the other two were not checked separately on a device.
+- int/round-b fast-forwarded to feat/hide-systems-app-shelf 0f74f1d5, then the release commit (versionName 3.3.1, CHANGELOG, docs/release-3.3.1.md, docs/release-notes-3.3.1.md, README).
+- NEXT: Checks (workflow 398811044) on int/round-b green, then ONE fast-forward push to build/test-apk-v2.2.2 (publishes v3.3.1), verify assets, personal APK on the PC (E:\Projects\slot-for-kpa\HANDOFF.md).
+
 ## 2026-12-30 3.3.1: hide systems + APPS shelf (branch feat/hide-systems-app-shelf, from feat/six-button-default)
 - 3.3.1-test1 controls passed the owner's RP Classic check. Ship six-button pads together with the two features (one release, on the owner's word).
 - Decisions: per-system show/hide of shelves; apps are marked in the Apps drawer and shown on ONE "APPS" shelf, each as its icon on a case.

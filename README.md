@@ -49,8 +49,8 @@ Everything you love about the original slot., now on Android handhelds — with 
 - **RetroArch save compatibility** — Share SRAM saves, RTC data and compatible save states with RetroArch, using the same folders and matching emulation cores.
 - **Share Core Saves** — Switch any game to its other core and keep your in-game save, on every system.
 - **Syncthing-friendly** — Keep your saves synchronized across devices by sharing your RetroArch save and state folders.
-- **Hide shelves, add an APPS shelf** (version 3.3.1-test2, not released) — hide any system's shelf on this device, and put chosen Android apps on a shelf of their own: [docs/hide-systems-app-shelf.md](docs/hide-systems-app-shelf.md) (plain, engineer and deep levels).
-- **Version 3.3.1-test1** (test build, not released) — six-button pads (C and Z) work without setup: [docs/controls.md](docs/controls.md), section "3.3.1"; [changelog](CHANGELOG.md).
+- **Hide shelves, add an APPS shelf** — hide any system's shelf on this device, and put chosen Android apps on a shelf of their own: [docs/hide-systems-app-shelf.md](docs/hide-systems-app-shelf.md) (plain, engineer and deep levels).
+- **Version 3.3.1** — six-button pads, hidden shelves and the APPS shelf, at three levels (plain, engineer, deep): [docs/release-3.3.1.md](docs/release-3.3.1.md); [release notes](docs/release-notes-3.3.1.md), [changelog](CHANGELOG.md).
 - **Version 3.3.0** — what changed, at three levels (plain, engineer, deep): [docs/release-3.3.0.md](docs/release-3.3.0.md); [release notes](docs/release-notes-3.3.0.md), [changelog](CHANGELOG.md).
 - **Set Up From Server** — a new device: server, ROM folder, the games you have saves for, then play. See [docs/guided-setup.md](docs/guided-setup.md) (plain, engineer and deep levels).
 - **One save per file name** — a game's save, resume point and Polaroids go by its ROM's file name wherever the file is; identical copies show once. See [docs/save-names.md](docs/save-names.md) (plain, engineer and deep levels).

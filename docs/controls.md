@@ -80,7 +80,7 @@ On a cart in the shelf, SELECT opens the board / core picker. Its keys (names ar
 
 L1 only asks here: on the shelf itself L1 / R1 still change the system. The second row of hints (X, Y, R1) is new; X and Y worked before but nothing said so. R1 was unused in this screen. Details and layout: `docs/select-screen-prompts.md`.
 
-## 3.3.1-test2: the Apps shelf and hidden shelves
+## 3.3.1: the Apps shelf and hidden shelves
 
 | Where | Button | Action |
 |---|---|---|

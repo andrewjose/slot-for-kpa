@@ -2,21 +2,30 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
-## v3.3.1-test2 (not released)
+## v3.3.1 (2026-12-30)
 
-Hide the shelves you don't want, and put Android apps on a shelf of their own.
+Six-button pads work without setup, you can hide the shelves you don't want, and Android apps can have a shelf of their own. The owner approved this release. Six-button pads passed the owner's check on a Retroid Pocket Classic; hiding systems and the APPS shelf were not checked separately on a device. Overview at three levels: [docs/release-3.3.1.md](docs/release-3.3.1.md).
 
-- **Hide a system:** START → Settings → Interface → Shelves. Its games also leave Recents and Favorites on this device. No file is touched, and showing it again brings everything back.
-- **APPS shelf:** press X on an app in Apps (X SHELF). Marked apps appear on one APPS shelf, after Favorites, each as its icon on a square case. A opens it.
-- Overview at three levels: [docs/hide-systems-app-shelf.md](docs/hide-systems-app-shelf.md).
-
-## v3.3.1-test1 (not released)
-
-Six-button pads (C and Z) work without setup.
+### Six-button pads (C and Z)
 
 - **Mega Drive:** the game's A, B, C, X, Y and Z are the pad's own. On the handheld's own controls this starts once C or Z has been pressed one time.
 - **SNES, GBA, PlayStation:** Z is the heavy punch shoulder (L, L, R1) and C the heavy kick shoulder (R, R, R2). The C / Z row in Controls can change or turn this off.
 - A choice you already made in Controls is kept.
+
+### Shelf
+
+- **Hide a system:** START → Settings → Interface → Shelves. Its games also leave Recents and Favorites on this device. No file is touched, and showing it again brings everything back.
+- **APPS shelf:** press X on an app in Apps (X SHELF). Marked apps appear on one APPS shelf, after Favorites, each as its icon on a square case. A opens it.
+- Details: [docs/hide-systems-app-shelf.md](docs/hide-systems-app-shelf.md), [docs/controls.md](docs/controls.md).
+
+### Known issues
+
+- APPS shelf icons are drawn again each time slot. comes back to the front.
+- With every system hidden, Cart Studio says "No games yet".
+- The "access expired" folder message may overlap an app case.
+- PlayStation L3 and R3 are dropped by the Controls layouts (older than this version).
+- PlayStation: releasing Z while the real R1 is held also releases R1.
+- Archived games are read from .zip only; .7z is not read.
 
 ## v3.3.0 (2026-12-28)
 
